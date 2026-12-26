@@ -13,7 +13,6 @@ actions!(
 );
 
 /// Beside `KEY_CONTEXT`, so the keys of every text field work here too.
-pub(super) const KEY_CONTEXTS: &str = "TextInput FileEditor";
 const CONTEXT: &str = "FileEditor";
 /// Columns a tab takes, as in the read-only view.
 const TAB_WIDTH: usize = 4;
@@ -43,6 +42,7 @@ pub(super) struct Editor {
 impl TextInput {
     pub fn editor(text: SharedString, wrap: bool, cx: &mut Context<Self>) -> Self {
         Self {
+            more_context: CONTEXT.into(),
             editor: Some(Editor {
                 spans: Vec::new(),
                 wrap,

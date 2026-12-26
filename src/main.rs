@@ -13,6 +13,7 @@ mod attachments;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod automation;
 mod chat;
+mod composer_keys;
 mod diff;
 mod dock;
 mod drafts;
@@ -141,6 +142,7 @@ fn main() {
         file_tree::bind_keys(cx);
         file_view::bind_keys(cx);
         text_input::editor::bind_keys(cx);
+        composer_keys::init(cx);
         diff::bind_keys(cx);
         hub::bind_keys(cx);
         cx.bind_keys([KeyBinding::new(&crate::keys::binding("cmd-q"), Quit, None)]);

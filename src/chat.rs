@@ -31,6 +31,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use crate::attachments::{self, Picture};
+use crate::composer_keys;
 use crate::drafts;
 use crate::jsonl::{Ending, JsonlMessage, JsonlProcess, LinkChange};
 use crate::markdown;
@@ -1571,7 +1572,7 @@ impl ChatView {
         self.deliver(text, files, Origin::Composer, cx);
     }
 
-    /// ⌥↩: the message waits until pi is done. Enter still steers the run.
+    /// The message waits until pi is done; sending it would steer the run.
     fn queue_message(&mut self, _: &QueueMessage, window: &mut Window, cx: &mut Context<Self>) {
         let composer = self.composer.read(cx);
         if composer.is_ime_composing_or_just_committed() {
@@ -5213,13 +5214,18 @@ impl ChatView {
         let menu_open = slash_menu.is_some() || mention_menu.is_some();
         let history_active = !menu_open && self.history_passthrough(cx);
         // Opening a dialog, the tree or the model picker turns history off too.
+        let context = composer_keys::context(menu_open || self.dialog.is_some(), cx);
         self.composer.update(cx, |composer, _| {
-            composer.set_edge_passthrough(history_active)
+            composer.set_edge_passthrough(history_active);
+            composer.set_more_context(context);
         });
         let text_now = self.composer.read(cx).text();
         let has_text = !text_now.trim().is_empty();
         let is_shell_input = parse_shell_command(&text_now).is_some();
         let stoppable = self.running || self.running_bash.is_some();
+
+        let queue_key =
+            composer_keys::queue_label(cx).filter(|_| self.running && has_text && !is_shell_input);
 
         // Fixed height, so the list does not jump when activity appears.
         let activity_line = h_flex()
@@ -5230,7 +5236,7 @@ impl ChatView {
                     .child(LoadingLabel::new(activity).size(LabelSize::Small))
             })
             .when(stoppable, |this| this.child(div().flex_1()))
-            .when(self.running && has_text && !is_shell_input, |this| {
+            .when_some(queue_key, |this, queue_key| {
                 this.child(
                     h_flex()
                         .gap(px(4.))
@@ -5240,7 +5246,7 @@ impl ChatView {
                                 .size(LabelSize::XSmall)
                                 .color(Color::Placeholder),
                         )
-                        .child(KeyHint::new("⌥↩")),
+                        .child(KeyHint::new(queue_key)),
                 )
             })
             .when(stoppable, |this| {
@@ -5489,7 +5495,7 @@ impl Render for ChatView {
                     )
                     .child(Label::new(t!("chat-ready")).color(Color::Muted))
                     .child(
-                        Label::new(t!("chat-empty-hint"))
+                        Label::new(t!("chat-empty-hint", key = composer_keys::send_label(cx)))
                             .size(LabelSize::Small)
                             .color(Color::Placeholder),
                     ),

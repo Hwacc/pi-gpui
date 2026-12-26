@@ -345,6 +345,8 @@ pub struct TextInput {
     content: SharedString,
     placeholder: SharedString,
     single_line: bool,
+    /// Key contexts beside `KEY_CONTEXT`, for keys that only work here.
+    more_context: SharedString,
     /// The field is a code editor.
     editor: Option<editor::Editor>,
     /// Shows a dot per character (passwords, keys); copy and cut do nothing.
@@ -401,6 +403,7 @@ impl TextInput {
             content: SharedString::default(),
             placeholder: placeholder.into(),
             single_line: false,
+            more_context: SharedString::default(),
             editor: None,
             masked: false,
             vertical_passthrough: false,
@@ -694,6 +697,10 @@ impl TextInput {
             Some(editor) => editor.wrap,
             None => !self.single_line || self.masked,
         }
+    }
+
+    pub fn set_more_context(&mut self, context: impl Into<SharedString>) {
+        self.more_context = context.into();
     }
 
     pub fn set_vertical_passthrough(&mut self, passthrough: bool) {
@@ -2115,11 +2122,7 @@ impl Render for TextInput {
                 }
             }))
             .children(preview)
-            .key_context(if self.editor.is_some() {
-                editor::KEY_CONTEXTS
-            } else {
-                KEY_CONTEXT
-            })
+            .key_context(format!("{KEY_CONTEXT} {}", self.more_context).as_str())
             .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))

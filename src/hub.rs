@@ -34,7 +34,8 @@ use crate::plugins::{
 use crate::remote_path;
 use crate::sessions::{self, SessionSummary};
 use crate::settings::{
-    self, AutoUpdate, BuiltinTheme, FileTabsPlacement, Settings, StatusBar, ThemeChoice, ThemeMode,
+    self, AutoUpdate, BuiltinTheme, FileTabsPlacement, SendKey, Settings, StatusBar, ThemeChoice,
+    ThemeMode,
 };
 use crate::setups::{self, PiSetup, SetupKey};
 use crate::text_input::TextInput;
@@ -674,6 +675,7 @@ impl HubView {
             if !window.is_window_active() {
                 return;
             }
+            crate::composer_keys::refresh(cx);
             let failed: Vec<SetupKey> = this
                 .setups
                 .iter()
@@ -5401,6 +5403,20 @@ impl HubView {
             cx,
         );
 
+        let send_key_control = segmented(
+            "send_key",
+            SendKey::OPTIONS
+                .into_iter()
+                .map(|option| {
+                    (
+                        json!(option.setting()),
+                        option.label(),
+                        current.send_key == option,
+                    )
+                })
+                .collect(),
+            cx,
+        );
         let status_bar_control = segmented(
             "status_bar",
             StatusBar::OPTIONS
@@ -5797,6 +5813,11 @@ impl HubView {
             t!("settings-file-tabs").into(),
             t!("settings-file-tabs-about").into(),
             file_tabs_control,
+        ));
+        rows.push(row(
+            t!("settings-send-key").into(),
+            t!("settings-send-key-about").into(),
+            send_key_control,
         ));
         rows.push(row(
             t!("settings-status-bar").into(),

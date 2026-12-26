@@ -99,6 +99,11 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   // or "pane" in a pane of their own next to the main area.
   "file_tabs": "tabs",
 
+  // What sends a message: "enter", "cmd-enter" ("ctrl-enter" works too and is
+  // the same setting; Enter is a new line then), or "pi" for the keys in
+  // keybindings.json of pi's agent folder.
+  "send_key": "pi",
+
   // The bar at the bottom of the window with the model, its context and the
   // limits of the plan: "show" or "hide".
   "status_bar": "show",
@@ -138,6 +143,7 @@ pub struct Settings {
     pub scrollbar: ScrollbarShow,
     pub file_tabs: FileTabsPlacement,
     pub status_bar: StatusBar,
+    pub send_key: SendKey,
     pub auto_update: AutoUpdate,
     /// Plugin settings: top-level `"<plugin id>.<key>"` values, checked
     /// against each plugin's declarations where they are used.
@@ -164,6 +170,7 @@ impl Default for Settings {
             scrollbar: ScrollbarShow::System,
             file_tabs: FileTabsPlacement::Tabs,
             status_bar: StatusBar::Show,
+            send_key: SendKey::Pi,
             auto_update: AutoUpdate::Auto,
             plugin_values: serde_json::Map::new(),
             pi_setups: Vec::new(),
@@ -239,6 +246,10 @@ impl Settings {
                 .as_str()
                 .and_then(StatusBar::from_setting)
                 .unwrap_or(defaults.status_bar),
+            send_key: value["send_key"]
+                .as_str()
+                .and_then(SendKey::from_setting)
+                .unwrap_or(defaults.send_key),
             auto_update: value["auto_update"]
                 .as_str()
                 .and_then(AutoUpdate::from_setting)
@@ -639,6 +650,45 @@ impl FileTabsPlacement {
         match self {
             Self::Tabs => t!("settings-file-tabs-tabs"),
             Self::Pane => t!("settings-file-tabs-pane"),
+        }
+    }
+}
+
+/// What sends a message (`"send_key"` in settings.json; `composer_keys.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendKey {
+    /// The keys of pi's terminal.
+    Pi,
+    Enter,
+    /// ⌘↩, Ctrl+Enter elsewhere. Enter is a new line.
+    ModifierEnter,
+}
+
+impl SendKey {
+    pub const OPTIONS: [Self; 3] = [Self::Pi, Self::Enter, Self::ModifierEnter];
+
+    pub fn from_setting(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "pi" => Some(Self::Pi),
+            "enter" => Some(Self::Enter),
+            "cmd-enter" | "ctrl-enter" => Some(Self::ModifierEnter),
+            _ => None,
+        }
+    }
+
+    pub fn setting(self) -> &'static str {
+        match self {
+            Self::Pi => "pi",
+            Self::Enter => "enter",
+            Self::ModifierEnter => "cmd-enter",
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Pi => t!("settings-send-key-pi"),
+            Self::Enter => "Enter".to_string(),
+            Self::ModifierEnter => crate::keys::label("⌘↩"),
         }
     }
 }
