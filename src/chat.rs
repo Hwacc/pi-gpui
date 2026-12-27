@@ -810,6 +810,8 @@ pub struct ChatView {
     usage_extra: Option<usage::Extra>,
     /// Plan limits from an extension the person installed.
     reported_limits: Option<usage::Reported>,
+    /// Sections extensions add to the usage popover, by their status key.
+    usage_sections: BTreeMap<String, usage::Section>,
     /// Free tokens below which pi compacts, `None` when auto-compaction is off.
     compaction_reserve: Option<u64>,
     _reserve_task: Task<()>,
@@ -1025,6 +1027,7 @@ impl ChatView {
             usage_stats: None,
             usage_extra: None,
             reported_limits: None,
+            usage_sections: BTreeMap::new(),
             compaction_reserve: None,
             _reserve_task: Task::ready(()),
             usage_open: false,
@@ -1416,6 +1419,8 @@ impl ChatView {
         self.navigating = None;
         self.answer_clock = None;
         self.last_speed = None;
+        // The new pi may not have the extension that added them.
+        self.usage_sections.clear();
         self.tree = None;
         self.log_viewer = None;
         self.model_picker = None;
@@ -3946,6 +3951,16 @@ impl ChatView {
                     .as_str()
                     .and_then(usage::Reported::parse);
             }
+            "setStatus" => {
+                let key = record["statusKey"].as_str().unwrap_or_default();
+                if key.starts_with(usage::SECTION_KEY) {
+                    let text = record["statusText"].as_str();
+                    match text.and_then(usage::Section::parse) {
+                        Some(section) => self.usage_sections.insert(key.to_string(), section),
+                        None => self.usage_sections.remove(key),
+                    };
+                }
+            }
             // Other statuses, setWidget, setTitle: no UI for them yet.
             _ => {}
         }
@@ -5410,7 +5425,7 @@ impl ChatView {
                                             .min_w(px(0.))
                                             .gap(px(2.))
                                             .child(self.render_model_chip(cx))
-                                            .children(self.render_usage_ring(cx))
+                                            .children(self.render_usage_ring(window, cx))
                                             .child(
                                                 div()
                                                     .when(ready, |this| {
