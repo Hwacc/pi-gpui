@@ -756,7 +756,6 @@ login-logout-failed = pi の認証ログアウトに失敗しました
 
 ## pi のバージョン、pi と拡張機能の更新
 
-piup-not-tested-chip = pi { $version } · 未検証
 piup-not-tested-tooltip = このアプリは pi { $major }.{ $minor }.x まで検証されています。動くはずですが、アプリの更新を確認してください。
 piup-works = このバージョンの Pi GPUI で動作します。
 piup-not-tested = このアプリではまだ検証されていません（{ $major }.{ $minor }.x まで検証済み）。動くはずですが、何か壊れたらアプリの更新を確認してください。

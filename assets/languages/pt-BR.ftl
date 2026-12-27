@@ -777,7 +777,6 @@ login-logout-failed = pi auth logout falhou
 
 ## pi's version, and updates of pi and its extensions
 
-piup-not-tested-chip = pi { $version } · ainda não testado
 piup-not-tested-tooltip = Este aplicativo foi testado com o pi até { $major }.{ $minor }.x. Deve funcionar; procure atualizações do aplicativo.
 piup-works = Funciona com esta versão do Pi GPUI.
 piup-not-tested = Ainda não testado com este aplicativo (testado até { $major }.{ $minor }.x). Deve funcionar; se algo quebrar, procure atualizações do aplicativo.

@@ -729,7 +729,6 @@ login-logout-failed = pi auth logout 失败
 
 ## pi's version, and updates of pi and its extensions
 
-piup-not-tested-chip = pi { $version } · 尚未测试
 piup-not-tested-tooltip = 本应用测试过的 pi 最高为 { $major }.{ $minor }.x。应该可以正常使用；请检查应用更新。
 piup-works = 可与这个版本的 Pi GPUI 配合使用。
 piup-not-tested = 尚未与本应用一起测试（测试到 { $major }.{ $minor }.x）。应该可以正常使用；如果出问题，请检查应用更新。

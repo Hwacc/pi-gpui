@@ -206,7 +206,7 @@ A language is a [Fluent](https://projectfluent.org) text file. "New language" on
 
 ## Compatibility
 
-The app has its own version and supports a range of pi versions (`MIN_PI` and `TESTED_PI` in `src/pi.rs`). pi minors newer than the tested one still run, marked "not tested yet". Each release publishes `pi-compat.json`, and the updater only offers releases that support your pi and are [signed](#signing). The app updates pi only when you click.
+The app has its own version and supports a range of pi versions (`MIN_PI` and `TESTED_PI` in `src/pi.rs`). pi minors newer than the tested one still run, with an icon beside the version. Each release publishes `pi-compat.json`, and the updater only offers releases that support your pi and are [signed](#signing). The app updates pi only when you click.
 
 Tree navigation needs something pi's RPC lacks, so the app passes a small extension of its own (`extensions/pi-gpui-bridge.ts`) to the pi processes it starts. Nothing is installed.
 

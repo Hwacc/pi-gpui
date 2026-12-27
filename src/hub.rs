@@ -6274,20 +6274,19 @@ impl HubView {
             .id("pi-version")
             .min_w(px(0.))
             .gap(px(6.))
-            .child(Indicator::dot(if untested {
-                Color::Warning
+            .child(if untested {
+                Icon::new(IconName::Info)
+                    .size(IconSize::XSmall)
+                    .color(Color::Warning)
+                    .into_any_element()
             } else {
-                Color::Success
-            }))
+                Indicator::dot(Color::Success).into_any_element()
+            })
             .child(
-                Label::new(if untested {
-                    t!("piup-not-tested-chip", version = installation.version)
-                } else {
-                    format!("pi {}", installation.version)
-                })
-                .size(LabelSize::Small)
-                .color(Color::Muted)
-                .truncate(),
+                Label::new(format!("pi {}", installation.version))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .truncate(),
             )
             .when(untested, |this| {
                 this.tooltip(Tooltip::text(t!(

@@ -786,7 +786,6 @@ login-logout-failed = pi auth logout завяршыўся з памылкай
 
 ## pi's version, and updates of pi and its extensions
 
-piup-not-tested-chip = pi { $version } · яшчэ не правераны
 piup-not-tested-tooltip = Праграма праверана з pi да { $major }.{ $minor }.x. Павінна працаваць; праверце абнаўленні праграмы.
 piup-works = Працуе з гэтай версіяй Pi GPUI.
 piup-not-tested = З гэтай праграмай яшчэ не правераны (праверана да { $major }.{ $minor }.x). Павінна працаваць; калі нешта зламаецца, праверце абнаўленні праграмы.
