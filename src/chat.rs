@@ -1856,12 +1856,6 @@ impl ChatView {
         if self.composer.read(cx).is_ime_composing_or_just_committed() {
             return;
         }
-        if self
-            .selection
-            .update(cx, TextSelection::dismiss_markdown_menu)
-        {
-            return;
-        }
         // Esc first dismisses the question pi waits on, then stops the run.
         if self.dialog.is_some() {
             self.cancel_dialog(cx);
@@ -2657,6 +2651,20 @@ impl ChatView {
             }
         });
         cx.notify();
+    }
+
+    /// Closes the popover or menu over the chat. `false` when there is none.
+    pub fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.usage_open {
+            self.close_usage(cx);
+            return true;
+        }
+        if self.model_picker.is_some() {
+            self.close_model_picker(window, cx);
+            return true;
+        }
+        self.selection
+            .update(cx, TextSelection::dismiss_markdown_menu)
     }
 
     fn close_usage(&mut self, cx: &mut Context<Self>) {

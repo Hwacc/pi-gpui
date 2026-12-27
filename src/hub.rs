@@ -605,6 +605,7 @@ pub struct HubView {
     focus_handle: FocusHandle,
     plugins: Entity<PluginRegistry>,
     _plugin_subscriptions: Vec<Subscription>,
+    _popup_keys: Subscription,
     _prompt_task: Task<()>,
     _open_task: Task<()>,
     /// The projects whose pi is checked before their open sessions get a
@@ -818,6 +819,23 @@ impl HubView {
             }
         })
         .detach();
+        // Menus and popovers do not take the focus. Esc reaches them before the
+        // field under them, where it would stop pi.
+        let hub = cx.weak_entity();
+        let own_window = window.window_handle();
+        let popup_keys = cx.intercept_keystrokes(move |event, window, cx| {
+            let keystroke = &event.keystroke;
+            if keystroke.key != "escape"
+                || keystroke.modifiers.modified()
+                || window.window_handle() != own_window
+            {
+                return;
+            }
+            let closed = hub.update(cx, |this, cx| this.close_popup(window, cx));
+            if closed.unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        });
         let mut this = Self {
             workspaces: Vec::new(),
             active_chat: None,
@@ -875,6 +893,7 @@ impl HubView {
             focus_handle: cx.focus_handle(),
             plugins,
             _plugin_subscriptions: plugin_subscriptions,
+            _popup_keys: popup_keys,
             _prompt_task: Task::ready(()),
             _open_task: Task::ready(()),
             reloading: HashSet::new(),
@@ -6138,6 +6157,43 @@ impl HubView {
             self.update_popover = Some(popover);
         }
         cx.notify();
+    }
+
+    /// Closes the menu or popover that is open. `false` when there is none.
+    fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let menu = [
+            self.session_menu.take().is_some(),
+            self.project_menu.take().is_some(),
+            self.panel_menu.take().is_some(),
+            self.app_menu.take().is_some(),
+        ];
+        if menu.contains(&true) {
+            cx.notify();
+            return true;
+        }
+        if self.update_popover.is_some() {
+            self.close_update_popover(cx);
+            return true;
+        }
+        if self.docks.is_visible(PanelKind::Files)
+            && self
+                .files_panel
+                .update(cx, |panel, cx| panel.close_menu(cx))
+        {
+            return true;
+        }
+        let file = self
+            .visible_file()
+            .and_then(|path| self.file_tabs.iter().find(|tab| tab.path == path));
+        if let Some(tab) = file
+            && tab.view.update(cx, |view, cx| view.close_popup(cx))
+        {
+            return true;
+        }
+        match self.shown_tab() {
+            ShownTab::Chat(chat) => chat.update(cx, |chat, cx| chat.close_popup(window, cx)),
+            _ => false,
+        }
     }
 
     fn close_update_popover(&mut self, cx: &mut Context<Self>) {
