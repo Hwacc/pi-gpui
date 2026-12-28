@@ -344,6 +344,8 @@ pub enum ChatEvent {
     Settled,
     /// `/new`: start a new session in the same project.
     NewSession,
+    /// `/reload` where pi cannot reload in place: a fresh pi for this session.
+    Reload,
     /// A session link in a tool call was clicked; `workspace` is a project
     /// in the sidebar.
     OpenSession { workspace: PathBuf, file: PathBuf },
@@ -809,6 +811,11 @@ pub struct ChatView {
     /// A tree navigation prompt in flight: request id and the text to put
     /// back into the composer (when moving to a user message).
     navigating: Option<(String, Option<String>)>,
+    /// The request id of a `/reload` in flight.
+    reloading: Option<String>,
+    /// This pi has the bridge's reload command. Until `get_commands` answers,
+    /// `/reload` starts a fresh pi instead.
+    can_reload: bool,
     /// For the answer being written: when its message started and when its
     /// first output arrived (see `Speed`).
     answer_clock: Option<(Instant, Option<Instant>)>,
@@ -1030,6 +1037,8 @@ impl ChatView {
             log_viewer: None,
             log_finished: None,
             navigating: None,
+            reloading: None,
+            can_reload: false,
             answer_clock: None,
             last_speed: None,
             usage_stats: None,
@@ -1425,6 +1434,8 @@ impl ChatView {
         self.forked = false;
         self.compacting = false;
         self.navigating = None;
+        self.reloading = None;
+        self.can_reload = false;
         self.answer_clock = None;
         self.last_speed = None;
         // The new pi may not have the extension that added them.
@@ -1559,7 +1570,7 @@ impl ChatView {
         if message.is_empty() || !matches!(self.connection, Connection::Ready(_)) {
             return;
         }
-        if self.compacting || self.navigating.is_some() {
+        if self.compacting || self.navigating.is_some() || self.reloading.is_some() {
             return;
         }
         if let Some((name, arguments)) = slash::parse(message) {
@@ -1653,6 +1664,7 @@ impl ChatView {
             && !self.compacting
             && !self.preparing
             && self.navigating.is_none()
+            && self.reloading.is_none()
             && self.jumping.is_none()
             && self.forking.is_none();
         if ready && let Some(next) = self.queue.first() {
@@ -2279,14 +2291,20 @@ impl ChatView {
                     changed.push(index);
                 }
             }
-            "extension_error" => self.push_notice(
-                Tone::Error,
-                t!(
-                    "chat-extension-error",
-                    extension = record["extensionPath"].as_str().unwrap_or("?"),
-                    error = record["error"].as_str().unwrap_or("?")
-                ),
-            ),
+            "extension_error" => {
+                let extension = record["extensionPath"].as_str().unwrap_or("?");
+                let error = record["error"].as_str().unwrap_or("?");
+                // pi still answers the prompt with success after this.
+                if extension.strip_prefix("command:") == Some(pi::RELOAD_COMMAND) {
+                    self.reloading = None;
+                    self.push_notice(Tone::Error, t!("chat-reload-failed", error = error));
+                } else {
+                    self.push_notice(
+                        Tone::Error,
+                        t!("chat-extension-error", extension = extension, error = error),
+                    );
+                }
+            }
             "extension_ui_request" => self.apply_extension_request(record, changed, cx),
             _ => {}
         }
@@ -2308,6 +2326,10 @@ impl ChatView {
             .navigating
             .as_ref()
             .is_some_and(|(id, _)| record["id"].as_str() == Some(id.as_str()));
+        let is_reload = self
+            .reloading
+            .as_deref()
+            .is_some_and(|id| record["id"].as_str() == Some(id));
         let bash_row = (command == "bash")
             .then(|| {
                 let matches_id = self
@@ -2347,6 +2369,9 @@ impl ChatView {
             }
             if is_navigation {
                 self.navigating = None;
+            }
+            if is_reload {
+                self.reloading = None;
             }
             if command == "compact" {
                 self.compacting = false;
@@ -2447,7 +2472,26 @@ impl ChatView {
                     self.reload_transcript(cx);
                 }
             }
+            "prompt" if is_reload => {
+                self.reloading = None;
+                let mut commands = vec![
+                    json!({ "type": "get_commands" }),
+                    json!({ "type": "get_state" }),
+                ];
+                // Extensions and settings add models. Not asked for yet: the
+                // picker does it when it opens.
+                if self.available_models.is_some() {
+                    commands.push(json!({ "type": "get_available_models" }));
+                }
+                self.send_all(commands);
+                self.push_notice(Tone::Info, t!("chat-reloaded"));
+            }
             "get_commands" => {
+                self.can_reload = data["commands"].as_array().is_some_and(|commands| {
+                    commands
+                        .iter()
+                        .any(|command| command["name"].as_str() == Some(pi::RELOAD_COMMAND))
+                });
                 self.slash_commands = slash::builtin();
                 self.slash_commands
                     .extend(slash::from_pi(data, &self.workspace));
@@ -3101,10 +3145,36 @@ impl ChatView {
             }
             "copy" => self.send_all([json!({ "type": "get_last_assistant_text" })]),
             "export" => self.send_all([json!({ "type": "export_html" })]),
+            "reload" => self.reload_resources(cx),
             _ => return false,
         }
         self.sync_list(previous_len, Vec::new());
         true
+    }
+
+    /// `/reload` as in pi's terminal: the same pi loads its settings,
+    /// extensions, skills, prompt templates and context files again.
+    fn reload_resources(&mut self, cx: &mut Context<Self>) {
+        if self.reloading.is_some() {
+            return;
+        }
+        if !matches!(self.connection, Connection::Ready(_)) || !self.can_reload {
+            cx.emit(ChatEvent::Reload);
+            return;
+        }
+        if !self.can_fork() {
+            self.push_notice(Tone::Info, t!("chat-wait-to-reload"));
+            return;
+        }
+        let message = format!("/{}", pi::RELOAD_COMMAND);
+        match self.send(json!({ "type": "prompt", "message": message })) {
+            Ok(id) => {
+                self.reloading = Some(id);
+                // Extensions that are still there publish theirs again.
+                self.usage_sections.clear();
+            }
+            Err(error) => self.push_notice(Tone::Error, error),
+        }
     }
 
     /// The "+" of the message field: files to attach, or only folders.
@@ -3540,6 +3610,7 @@ impl ChatView {
             && self.jumping.is_none()
             && !self.compacting
             && self.navigating.is_none()
+            && self.reloading.is_none()
     }
 
     /// Starts a fork at `row`: from a user message, the new session ends just
@@ -4059,6 +4130,9 @@ impl ChatView {
         }
         if self.navigating.is_some() || self.jumping.is_some() {
             return Some(t!("chat-status-moving"));
+        }
+        if self.reloading.is_some() {
+            return Some(t!("chat-status-reloading"));
         }
         if self.compacting {
             return Some(t!("chat-status-compacting"));
@@ -5608,6 +5682,7 @@ impl Render for ChatView {
             || self.switching_model
             || self.compacting
             || self.navigating.is_some()
+            || self.reloading.is_some()
             || self.forking.is_some()
             || self.tree.as_ref().is_some_and(|view| view.lines.is_none())
             || self.mention_loading_visible(cx);

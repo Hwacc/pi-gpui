@@ -243,6 +243,9 @@ chat-wait-to-clone = pi がアイドルになるまで待ってから複製し�
 chat-name-usage = 使い方: /name <新しいセッション名>
 chat-wait-to-compact = pi が終了するまで待ってから圧縮してください。
 chat-wait-to-move = pi がアイドルになるまで待ってからツリー内を移動してください。
+chat-wait-to-reload = pi がアイドルになるまで待ってから再読み込みしてください。
+chat-reloaded = 拡張、スキル、プロンプトテンプレート、設定、コンテキストファイルを再読み込みしました。
+chat-reload-failed = 再読み込みできませんでした: { $error }
 chat-move-needs-extension = ツリー内の移動にはこのアプリの pi 拡張機能が必要ですが、アプリのデータフォルダーに書き込めませんでした。
 chat-fork-not-a-point = フォークできません: pi はこのメッセージをフォークポイントとして挙げていません。
 chat-fork-cancelled = 拡張機能がフォークをキャンセルしました。
@@ -251,6 +254,7 @@ chat-unknown-status = 不明な状態
 chat-pi-exited = pi が終了しました（{ $status }）。
 chat-status-forking = フォーク中…
 chat-status-moving = セッションツリー内を移動中…
+chat-status-reloading = 再読み込み中…
 chat-status-compacting = コンテキストを圧縮中…
 chat-status-loading = 履歴を読み込み中…
 chat-status-sending = 送信中…
@@ -418,6 +422,7 @@ slash-name = このセッションの名前を変更
 slash-session = セッションの情報・使用量・コストを表示
 slash-copy = 最後の回答をコピー
 slash-export = セッションを HTML にエクスポート
+slash-reload = 拡張、スキル、プロンプトテンプレート、設定、コンテキストファイルを再読み込みする
 
 ## チャット: pi やプラグインからの質問
 

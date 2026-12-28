@@ -111,6 +111,7 @@ pub(super) fn builtin() -> Vec<SlashCommand> {
         command("session", t!("slash-session"), None, None),
         command("copy", t!("slash-copy"), None, None),
         command("export", t!("slash-export"), None, None),
+        command("reload", t!("slash-reload"), None, None),
     ]
 }
 
@@ -123,7 +124,7 @@ pub(super) fn from_pi(data: &Value, workspace: &Path) -> Vec<SlashCommand> {
         .flatten()
         .filter_map(|command| {
             let name = command["name"].as_str()?;
-            if name == crate::pi::NAVIGATE_COMMAND {
+            if [crate::pi::NAVIGATE_COMMAND, crate::pi::RELOAD_COMMAND].contains(&name) {
                 return None;
             }
             let source = match command["source"].as_str() {

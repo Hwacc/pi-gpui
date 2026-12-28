@@ -256,6 +256,9 @@ chat-wait-to-clone = Wait until pi is idle, then clone.
 chat-name-usage = Usage: /name <new session name>
 chat-wait-to-compact = Wait until pi finishes, then compact.
 chat-wait-to-move = Wait until pi is idle, then move in the tree.
+chat-wait-to-reload = Wait until pi is idle, then reload.
+chat-reloaded = Reloaded extensions, skills, prompt templates, settings and context files.
+chat-reload-failed = Could not reload: { $error }
 chat-move-needs-extension = Moving in the tree needs the app's pi extension, which could not be written to the app data folder.
 chat-fork-not-a-point = Could not fork: pi does not list this message as a fork point.
 chat-fork-cancelled = An extension cancelled the fork.
@@ -264,6 +267,7 @@ chat-unknown-status = unknown status
 chat-pi-exited = pi exited ({ $status }).
 chat-status-forking = Forking…
 chat-status-moving = Moving in the session tree…
+chat-status-reloading = Reloading…
 chat-status-compacting = Compacting context…
 chat-status-loading = Loading history…
 chat-status-sending = Sending…
@@ -436,6 +440,7 @@ slash-name = Rename this session
 slash-session = Show session info, usage and cost
 slash-copy = Copy the last answer
 slash-export = Export the session to HTML
+slash-reload = Reload extensions, skills, prompt templates, settings and context files
 
 ## Chat: a question from pi or a plugin
 
