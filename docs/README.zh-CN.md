@@ -55,7 +55,7 @@ pi install npm:pi-gpui
 ## 功能
 
 - 侧边栏显示项目和各自的 pi 会话。每个打开的会话都运行自己的 pi，切换会话不会中断工作。
-- 斜杠命令：pi 扩展的命令、提示模板和技能，以及 `/compact`、`/tree`、`/fork`、`/clone`、`/model`、`/new`、`/name`、`/session`、`/copy`、`/export`。
+- 斜杠命令：pi 扩展的命令、提示模板和技能，以及 `/compact`、`/tree`、`/fork`、`/clone`、`/model`、`/new`、`/name`、`/session`、`/copy`、`/export`、`/reload`。
 - 技能可以写在消息的任何位置，也可以一次用多个：在句子中间输入 `/` 就能选择。pi 本身只认消息开头的 `/skill:name`；其余的由应用按同样的方式把技能说明放在消息前面。
 - 会话树，支持键盘导航和分支摘要。
 - 可以把文件和图片粘贴或拖进输入框，和 pi 终端一样以路径发送。消息和工具结果里的图片会直接显示。

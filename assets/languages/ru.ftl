@@ -247,6 +247,9 @@ chat-wait-to-clone = Дождитесь, пока pi освободится, и 
 chat-name-usage = Использование: /name <новое название сессии>
 chat-wait-to-compact = Дождитесь, пока pi закончит, и сжимайте.
 chat-wait-to-move = Дождитесь, пока pi освободится, и переходите по дереву.
+chat-wait-to-reload = Дождитесь, пока pi освободится, и перезагрузите.
+chat-reloaded = Расширения, навыки, шаблоны промптов, настройки и файлы контекста перезагружены.
+chat-reload-failed = Не удалось перезагрузить: { $error }
 chat-move-needs-extension = Для перехода по дереву нужно расширение pi от приложения, а записать его в папку данных приложения не удалось.
 chat-fork-not-a-point = Не удалось сделать форк: pi не считает это сообщение точкой форка.
 chat-fork-cancelled = Расширение отменило форк.
@@ -255,6 +258,7 @@ chat-unknown-status = статус неизвестен
 chat-pi-exited = pi завершился ({ $status }).
 chat-status-forking = Создаётся форк…
 chat-status-moving = Переход по дереву сессии…
+chat-status-reloading = Перезагрузка…
 chat-status-compacting = Сжатие контекста…
 chat-status-loading = Загрузка истории…
 chat-status-sending = Отправка…
@@ -431,6 +435,7 @@ slash-name = Переименовать эту сессию
 slash-session = Показать сведения о сессии, расход и стоимость
 slash-copy = Скопировать последний ответ
 slash-export = Экспортировать сессию в HTML
+slash-reload = Перезагрузить расширения, навыки, шаблоны промптов, настройки и файлы контекста
 
 ## Chat: a question from pi or a plugin
 

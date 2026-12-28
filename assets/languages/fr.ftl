@@ -245,6 +245,9 @@ chat-wait-to-clone = Attendez que pi soit libre, puis clonez.
 chat-name-usage = Usage : /name <nouveau nom de la session>
 chat-wait-to-compact = Attendez que pi ait fini, puis compactez.
 chat-wait-to-move = Attendez que pi soit libre, puis déplacez-vous dans l’arbre.
+chat-wait-to-reload = Attendez que pi soit libre, puis rechargez.
+chat-reloaded = Extensions, skills, modèles de prompt, réglages et fichiers de contexte rechargés.
+chat-reload-failed = Échec du rechargement : { $error }
 chat-move-needs-extension = Se déplacer dans l’arbre nécessite l’extension pi de l’application, qui n’a pas pu être écrite dans le dossier de données de l’application.
 chat-fork-not-a-point = Impossible de bifurquer : pi ne compte pas ce message comme point de bifurcation.
 chat-fork-cancelled = Une extension a annulé la bifurcation.
@@ -253,6 +256,7 @@ chat-unknown-status = état inconnu
 chat-pi-exited = pi s’est arrêté ({ $status }).
 chat-status-forking = Bifurcation…
 chat-status-moving = Déplacement dans l’arbre de la session…
+chat-status-reloading = Rechargement…
 chat-status-compacting = Compactage du contexte…
 chat-status-loading = Chargement de l’historique…
 chat-status-sending = Envoi…
@@ -425,6 +429,7 @@ slash-name = Renommer cette session
 slash-session = Afficher les infos, l’utilisation et le coût de la session
 slash-copy = Copier la dernière réponse
 slash-export = Exporter la session en HTML
+slash-reload = Recharger les extensions, skills, modèles de prompt, réglages et fichiers de contexte
 
 ## Chat: a question from pi or a plugin
 

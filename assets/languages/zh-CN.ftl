@@ -233,6 +233,9 @@ chat-wait-to-clone = 请等 pi 空闲后再克隆。
 chat-name-usage = 用法：/name <新的会话名称>
 chat-wait-to-compact = 请等 pi 完成后再压缩。
 chat-wait-to-move = 请等 pi 空闲后再在会话树中跳转。
+chat-wait-to-reload = 请等 pi 空闲后再重新加载。
+chat-reloaded = 已重新加载扩展、技能、提示模板、设置和上下文文件。
+chat-reload-failed = 重新加载失败：{ $error }
 chat-move-needs-extension = 在会话树中跳转需要本应用的 pi 扩展，但它无法写入应用数据文件夹。
 chat-fork-not-a-point = 无法分叉：pi 没有把这条消息列为分叉点。
 chat-fork-cancelled = 有扩展取消了分叉。
@@ -241,6 +244,7 @@ chat-unknown-status = 状态未知
 chat-pi-exited = pi 已退出（{ $status }）。
 chat-status-forking = 正在分叉…
 chat-status-moving = 正在会话树中跳转…
+chat-status-reloading = 正在重新加载…
 chat-status-compacting = 正在压缩上下文…
 chat-status-loading = 正在加载历史…
 chat-status-sending = 正在发送…
@@ -405,6 +409,7 @@ slash-name = 重命名这个会话
 slash-session = 显示会话信息、用量和费用
 slash-copy = 复制最后一条回答
 slash-export = 把会话导出为 HTML
+slash-reload = 重新加载扩展、技能、提示模板、设置和上下文文件
 
 ## Chat: a question from pi or a plugin
 

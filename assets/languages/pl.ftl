@@ -247,6 +247,9 @@ chat-wait-to-clone = Poczekaj, aż pi będzie bezczynny, i wtedy klonuj.
 chat-name-usage = Użycie: /name <nowa nazwa sesji>
 chat-wait-to-compact = Poczekaj, aż pi skończy, i wtedy kompresuj.
 chat-wait-to-move = Poczekaj, aż pi będzie bezczynny, i wtedy przechodź po drzewie.
+chat-wait-to-reload = Poczekaj, aż pi będzie bezczynny, i wtedy wczytaj ponownie.
+chat-reloaded = Ponownie wczytano rozszerzenia, umiejętności, szablony promptów, ustawienia i pliki kontekstu.
+chat-reload-failed = Nie udało się wczytać ponownie: { $error }
 chat-move-needs-extension = Przechodzenie po drzewie wymaga rozszerzenia pi z aplikacji, a nie udało się go zapisać w folderze danych aplikacji.
 chat-fork-not-a-point = Nie udało się utworzyć forka: pi nie podaje tej wiadomości jako punktu forka.
 chat-fork-cancelled = Rozszerzenie anulowało fork.
@@ -255,6 +258,7 @@ chat-unknown-status = nieznany status
 chat-pi-exited = pi zakończył działanie ({ $status }).
 chat-status-forking = Tworzenie forka…
 chat-status-moving = Przechodzenie po drzewie sesji…
+chat-status-reloading = Ponowne wczytywanie…
 chat-status-compacting = Kompresowanie kontekstu…
 chat-status-loading = Wczytywanie historii…
 chat-status-sending = Wysyłanie…
@@ -431,6 +435,7 @@ slash-name = Zmień nazwę tej sesji
 slash-session = Pokaż informacje o sesji, użycie i koszt
 slash-copy = Skopiuj ostatnią odpowiedź
 slash-export = Wyeksportuj sesję do HTML
+slash-reload = Wczytaj ponownie rozszerzenia, umiejętności, szablony promptów, ustawienia i pliki kontekstu
 
 ## Chat: a question from pi or a plugin
 

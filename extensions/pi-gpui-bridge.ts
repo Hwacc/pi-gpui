@@ -12,6 +12,9 @@
  *    prompt cache lifetime, whether the provider bills a subscription, and
  *    plan limits from provider response headers. They are published as JSON
  *    through `setStatus("pi-gpui:usage", ...)`, which RPC forwards.
+ * 3. `/reload` as in pi's terminal: the app sends `/pi-gpui-reload` as a
+ *    prompt, and pi answers "handled" once settings, extensions, skills,
+ *    prompt templates and context files are loaded again.
  */
 const STATUS_KEY = "pi-gpui:usage";
 
@@ -27,6 +30,13 @@ export default function (pi: any) {
 			if (!targetId) return;
 			await ctx.waitForIdle?.();
 			await ctx.navigateTree(targetId, { summarize: mode === "summarize" });
+		},
+	});
+
+	pi.registerCommand("pi-gpui-reload", {
+		description: "Internal: used by Pi GPUI to reload pi's resources",
+		handler: async (_args: string, ctx: any) => {
+			await ctx.reload();
 		},
 	});
 

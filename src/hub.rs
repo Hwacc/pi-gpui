@@ -548,6 +548,8 @@ pub struct HubView {
     providers: Option<login::Providers>,
     /// `/login` asked for the providers; `Some(None)` without a provider.
     pending_login: Option<Option<String>>,
+    /// `/reload` asked to restart this session's pi.
+    pending_reload: Option<Entity<ChatView>>,
     /// Session search (⌘⇧F); kept when closed, so it comes back as it was.
     search: Option<search::SearchPage>,
     /// The search has a tab.
@@ -859,6 +861,7 @@ impl HubView {
             settings_active: false,
             providers: None,
             pending_login: None,
+            pending_reload: None,
             search: None,
             search_tab: false,
             search_open: false,
@@ -2686,6 +2689,11 @@ impl HubView {
             ChatEvent::NewSession => {
                 let workspace = chat.read(cx).workspace().to_path_buf();
                 self.start_chat(&workspace, None, cx);
+            }
+            ChatEvent::Reload => {
+                // Needs the window: done in the next render.
+                self.pending_reload = Some(chat);
+                cx.notify();
             }
             ChatEvent::Settled => {
                 // The run is written to disk now; refresh titles and order.
@@ -7132,6 +7140,9 @@ impl Render for HubView {
             .update(cx, |panel, _| panel.set_width(diff_width));
         if let Some(provider) = self.pending_login.take() {
             self.show_providers(provider, window, cx);
+        }
+        if let Some(chat) = self.pending_reload.take() {
+            self.confirm_reload_session(chat, window, cx);
         }
         if std::mem::take(&mut self.focus_active_file) {
             self.focus_file(window, cx);

@@ -60,7 +60,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 ## Features
 
 - Projects and their pi sessions in a sidebar. Every open session runs its own pi, so switching never stops work.
-- Slash commands: pi's extension commands, prompt templates and skills, plus `/compact`, `/tree`, `/fork`, `/clone`, `/model`, `/new`, `/name`, `/session`, `/copy`, `/export`.
+- Slash commands: pi's extension commands, prompt templates and skills, plus `/compact`, `/tree`, `/fork`, `/clone`, `/model`, `/new`, `/name`, `/session`, `/copy`, `/export`, `/reload`.
 - Shell commands from the message field, as in pi's terminal: `!command` runs in the project and pi sees its output with your next message, `!!command` keeps it to yourself. The field turns green and says which of the two it is.
 - Skills anywhere in a message, and several at once: type `/` in the middle of a sentence to pick one. pi itself loads a skill only from `/skill:name` at the very start; for the others the app puts their instructions before your message, the same way.
 - Side panels like Zed's docks: projects on the left; the project's files (colored by git status) and its git changes in a floating panel on the right. Right-click a panel's tab to move it to the other side; drag a panel's edge to resize it. Click a line number in the changes to write a comment on that line, then send all comments to pi at once. **Split** shows the old and the new lines side by side.
