@@ -894,6 +894,17 @@ pub struct ChatView {
 
 impl EventEmitter<ChatEvent> for ChatView {}
 
+/// Measures a row again after it changed. GPUI 0.2.2 forgets how far the list
+/// was scrolled into a replaced item, and a whole answer is one item: without
+/// this the reader is thrown back to its start by the next piece of text.
+fn remeasure_chat_row(list: &ListState, index: usize) {
+    let anchor = list.logical_scroll_top();
+    list.splice(index..index + 1, 1);
+    if anchor.item_ix == index && anchor.offset_in_item > px(0.) {
+        list.scroll_to(anchor);
+    }
+}
+
 impl ChatView {
     /// Starts pi right away: a new session, or `session_file` resumed with its history.
     pub fn new(
@@ -1994,7 +2005,7 @@ impl ChatView {
         changed.sort_unstable();
         changed.dedup();
         for index in changed.into_iter().filter(|index| *index < previous_len) {
-            self.list_state.splice(index..index + 1, 1);
+            remeasure_chat_row(&self.list_state, index);
         }
         if self.rows.len() > previous_len {
             self.list_state
@@ -3291,14 +3302,14 @@ impl ChatView {
             *tokens_before = result["tokensBefore"].as_u64();
             *tokens_after = result["estimatedTokensAfter"].as_u64();
         }
-        self.list_state.splice(index..index + 1, 1);
+        remeasure_chat_row(&self.list_state, index);
         Some(index)
     }
 
     fn toggle_summary(&mut self, row: usize, cx: &mut Context<Self>) {
         if let Some(Row::Summary { expanded, .. }) = self.rows.get_mut(row) {
             *expanded = !*expanded;
-            self.list_state.splice(row..row + 1, 1);
+            remeasure_chat_row(&self.list_state, row);
             cx.notify();
         }
     }
@@ -3734,7 +3745,7 @@ impl ChatView {
         {
             let open = thought_overrides.get(&thought).copied().unwrap_or(default);
             thought_overrides.insert(thought, !open);
-            self.list_state.splice(row..row + 1, 1);
+            remeasure_chat_row(&self.list_state, row);
             cx.notify();
         }
     }
@@ -3743,7 +3754,7 @@ impl ChatView {
     fn toggle_tool(&mut self, row: usize, open: bool, cx: &mut Context<Self>) {
         if let Some(Row::Tool { expanded, .. }) = self.rows.get_mut(row) {
             *expanded = Some(!open);
-            self.list_state.splice(row..row + 1, 1);
+            remeasure_chat_row(&self.list_state, row);
             cx.notify();
         }
     }
@@ -6517,7 +6528,6 @@ fn attach_prompt_options(directories_only: bool, prompt: String) -> gpui::PathPr
 
 #[cfg(test)]
 mod tests {
-
     /// At scale 1 the padding is 28 px and the buttons stand at (-26, 0),
     /// or (-26, -8) when there are two, as they always did. At 2 the button
     /// is 36 px: with the fixed padding it covered 10 px of the message.
@@ -6589,6 +6599,22 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn streaming_preserves_wheel_steps_in_a_tall_answer() {
+        let list = ListState::new(3, ListAlignment::Bottom, px(LIST_OVERDRAW));
+        for y in [640.5, 720.5, 800.5, 640.5] {
+            list.scroll_to(gpui::ListOffset {
+                item_ix: 2,
+                offset_in_item: px(y),
+            });
+            for _ in 0..20 {
+                remeasure_chat_row(&list, 2);
+                assert_eq!(list.logical_scroll_top().item_ix, 2);
+                assert_eq!(list.logical_scroll_top().offset_in_item, px(y));
+            }
+        }
+    }
 
     #[test]
     fn assistant_blocks_split_text_and_thinking() {
