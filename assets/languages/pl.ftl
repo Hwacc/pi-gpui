@@ -310,6 +310,7 @@ chat-attach-files = Załącz pliki lub foldery
 chat-attach-prompt = Załącz
 chat-loading-session-history = Wczytywanie historii sesji…
 chat-ready = Gotowe
+chat-jump-to-latest = Przejdź na dół
 # $key is the key that sends, like "Enter" or "⌘↩".
 chat-empty-hint = Opisz zadanie poniżej. { $key } wyśle je do pi.
 chat-provider-error = Błąd dostawcy

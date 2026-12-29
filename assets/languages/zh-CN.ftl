@@ -298,6 +298,7 @@ chat-loading-session-history = 正在加载会话历史…
 chat-ready = 就绪
 # $key is the key that sends, like "Enter" or "⌘↩".
 chat-empty-hint = 在下方描述任务，按 { $key } 发送给 pi。
+chat-jump-to-latest = 回到底部
 chat-provider-error = 提供商出错
 chat-response-interrupted = 回答已中断。
 chat-hide-output = 隐藏输出
