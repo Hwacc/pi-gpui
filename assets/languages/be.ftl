@@ -310,7 +310,7 @@ chat-attach-files = Прымацаваць файлы або папкі
 chat-attach-prompt = Прымацаваць
 chat-loading-session-history = Загрузка гісторыі сесіі…
 chat-ready = Гатова
-chat-jump-to-latest = ↓ Перайсці да апошняга паведамлення · { $key }
+chat-jump-to-latest = У канец
 # $key is the key that sends, like "Enter" or "⌘↩".
 chat-empty-hint = Апішыце задачу ніжэй. { $key } адправіць яе pi.
 chat-provider-error = Памылка правайдара
