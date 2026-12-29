@@ -849,11 +849,12 @@ fn send_request(state: &mut State, method: &str, params: Value, waiter: Waiter) 
 /// their input.
 fn let_go(state: &mut State) {
     // A session that is being opened again may turn out to be one of them;
-    // letting go now would take it away from its new tab.
+    // letting go now would take it away from its new tab. That tab may be
+    // closed again too: its input still has to get there.
     let opening = state
         .pis
         .values()
-        .any(|pi| !pi.leaving && pi.there.is_none() && !pi.start.is_null());
+        .any(|pi| pi.there.is_none() && !pi.start.is_null());
     if opening {
         return;
     }
@@ -1618,18 +1619,37 @@ done
         assert_eq!(pis().len(), 1);
         let number = pis()[0]["pi"].clone();
 
-        // Closed and opened again in the same moment: the new tab has it.
-        for _ in 0..5 {
-            let (process, _) = open();
-            process.send(r#"{"type":"note"}"#.into()).unwrap();
-            process.go_on();
+        // Opened and closed again and again in the same moment: what was typed
+        // gets there, also when no tab stays open.
+        let write_notes = || {
+            for _ in 0..5 {
+                let (process, _) = open();
+                process.send(r#"{"type":"note"}"#.into()).unwrap();
+                process.go_on();
+            }
+        };
+        let wait_for_notes = |count: usize| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while got().matches("note").count() < count && Instant::now() < until {
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(got().matches("note").count(), count);
+        };
+        write_notes();
+        wait_for_notes(5);
+        while pis()[0]["attached"] == true {
+            thread::sleep(Duration::from_millis(20));
         }
+
+        // Closed and opened again in the same moment: the new tab has it.
+        write_notes();
         let (process, mut events) = open();
         process.send(r#"{"type":"echo"}"#.into()).unwrap();
         while !matches!(next(&mut events), JsonlMessage::Record(record) if record["type"] == "echo")
         {
         }
-        assert_eq!(got().matches("note").count(), 5);
+        // The server may answer the last tab first.
+        wait_for_notes(10);
         assert_eq!(pis().len(), 1);
         assert_eq!(pis()[0]["pi"], number);
         assert_eq!(pis()[0]["attached"], true);
