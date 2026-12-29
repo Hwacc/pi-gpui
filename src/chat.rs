@@ -83,6 +83,7 @@ actions!(
         FindNext,
         FindPrevious,
         CloseFind,
+        JumpToLatest,
     ]
 );
 
@@ -191,6 +192,10 @@ pub fn bind_keys(cx: &mut App) {
             Some(KEY_CONTEXT),
         ),
         KeyBinding::new("escape", CloseFind, Some(find::FIND_CONTEXT)),
+        // After the text field's Ctrl+End, so a transcript that is already at
+        // the bottom can hand the key back to the field.
+        KeyBinding::new("ctrl-end", JumpToLatest, Some(text_input::KEY_CONTEXT)),
+        KeyBinding::new("ctrl-end", JumpToLatest, Some(KEY_CONTEXT)),
     ]);
     // The usual find keys on Linux and Windows.
     #[cfg(not(target_os = "macos"))]
@@ -1888,6 +1893,24 @@ impl ChatView {
         }
     }
 
+    fn jump_to_latest(&mut self, _: &JumpToLatest, window: &mut Window, cx: &mut Context<Self>) {
+        let reading = self.composer_focus_handle(cx).is_focused(window)
+            || self.focus_handle.is_focused(window);
+        if !reading || self.dialog_takes_keys() || !self.shows_jump_to_latest() {
+            cx.propagate();
+            return;
+        }
+        self.show_latest(cx);
+    }
+
+    fn show_latest(&mut self, cx: &mut Context<Self>) {
+        if !self.shows_jump_to_latest() {
+            return;
+        }
+        self.list_state.reset(self.rows.len());
+        cx.notify();
+    }
+
     fn cancel_run(&mut self, _: &CancelRun, _window: &mut Window, cx: &mut Context<Self>) {
         if self.composer.read(cx).is_ime_composing_or_just_committed() {
             return;
@@ -1996,6 +2019,20 @@ impl ChatView {
         }
         self.send_queued(cx);
         cx.notify();
+    }
+
+    /// Following the newest message reports the scroll item as the row count.
+    /// A shorter transcript that fits the view is already at the latest message.
+    fn away_from_latest(item_count: usize, scroll_item: usize, overflow: Pixels) -> bool {
+        item_count > 0 && overflow > px(1.) && scroll_item < item_count
+    }
+
+    fn shows_jump_to_latest(&self) -> bool {
+        Self::away_from_latest(
+            self.list_state.item_count(),
+            self.list_state.logical_scroll_top().item_ix,
+            self.list_state.max_offset_for_scrollbar().height,
+        )
     }
 
     /// Tells the list which rows need re-measuring: changed existing rows are
@@ -4202,6 +4239,51 @@ impl ChatView {
         }
     }
 
+    fn render_jump_to_latest(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.shows_jump_to_latest() {
+            return None;
+        }
+        let colors = cx.theme().colors.clone();
+        let key = crate::keys::label("⌃End");
+        // Some themes use a translucent wash for hover; keep the pill opaque.
+        let hover = colors
+            .elevated_surface_background
+            .blend(colors.element_hover);
+        Some(
+            div()
+                .absolute()
+                .bottom(ui_px(0., cx))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    h_flex()
+                        .id("jump-to-latest")
+                        .px(ui_px(10., cx))
+                        .py(ui_px(4., cx))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(colors.border)
+                        .bg(colors.elevated_surface_background)
+                        .shadow_md()
+                        .cursor_pointer()
+                        // The transcript underneath selects text on mouse down.
+                        .block_mouse_except_scroll()
+                        .hover(move |style| style.bg(hover))
+                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.show_latest(cx)))
+                        .child(
+                            Label::new(t!("chat-jump-to-latest", key = key)).size(LabelSize::Small),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn render_connection_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let message = match &self.connection {
             Connection::Failed(message) | Connection::Exited(message) => message.clone(),
@@ -5671,6 +5753,7 @@ impl Render for ChatView {
                 )
                 .child(Scrollbar::new("chat-scrollbar", self.list_state.clone()))
                 .children(self.render_find_bar(cx))
+                .children(self.render_jump_to_latest(cx))
                 .when(self.selection.read(cx).markdown_menu().is_some(), |this| {
                     // Keep trackpad momentum from moving the row behind the open menu.
                     this.child(
@@ -5752,6 +5835,7 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::history_down))
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::queue_message))
+            .on_action(cx.listener(Self::jump_to_latest))
             .on_action(cx.listener(Self::cancel_run))
             .on_action(cx.listener(Self::toggle_model_picker))
             .on_action(cx.listener(Self::copy_selection))
@@ -6553,6 +6637,14 @@ mod tests {
         assert_eq!(interrupt_tools(&mut rows), [tool_rows["b"]]);
         assert!(status(&rows, "b") == ToolStatus::Failed);
         assert!(interrupt_tools(&mut rows).is_empty());
+    }
+
+    #[test]
+    fn jump_to_latest_shows_only_after_leaving_the_bottom() {
+        assert!(!ChatView::away_from_latest(0, 0, px(40.)));
+        assert!(!ChatView::away_from_latest(8, 8, px(40.)));
+        assert!(!ChatView::away_from_latest(8, 3, px(0.)));
+        assert!(ChatView::away_from_latest(8, 3, px(40.)));
     }
 
     #[test]

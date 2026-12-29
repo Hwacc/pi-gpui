@@ -310,6 +310,7 @@ chat-loading-session-history = Sitzungsverlauf wird geladen…
 chat-ready = Bereit
 # $key is the key that sends, like "Enter" or "⌘↩".
 chat-empty-hint = Unten eine Aufgabe beschreiben. { $key } sendet sie an pi.
+chat-jump-to-latest = ↓ Zur neuesten Nachricht · { $key }
 chat-provider-error = Provider-Fehler
 chat-response-interrupted = Antwort unterbrochen.
 chat-hide-output = Ausgabe ausblenden

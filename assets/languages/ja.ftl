@@ -308,6 +308,7 @@ chat-loading-session-history = セッション履歴を読み込み中…
 chat-ready = 準備完了
 # $key is the key that sends, like "Enter" or "⌘↩".
 chat-empty-hint = 下にタスクを書いてください。{ $key } で pi に送信します。
+chat-jump-to-latest = ↓ 最新のメッセージへ · { $key }
 chat-provider-error = プロバイダーエラー
 chat-response-interrupted = 応答が中断されました。
 chat-hide-output = 出力を隠す
