@@ -365,3 +365,23 @@ impl Color {
 fn hex(value: u32) -> Hsla {
     rgba(value).into()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The message field colors `@files` like this. Skills and commands may
+    /// share a color, a skill has a tag of its own.
+    #[test]
+    fn files_differ_from_skills_and_commands_in_every_theme() {
+        let mut themes = vec![Theme::ayu_dark(), Theme::one_dark()];
+        for (id, _) in crate::ui::pi_gui_theme::presets() {
+            themes.extend([true, false].map(|dark| crate::ui::pi_gui_theme::theme(id, dark)));
+        }
+        for theme in themes {
+            let colors = &theme.colors;
+            let others = [colors.syntax.function, colors.text_accent, colors.text];
+            assert!(!others.contains(&colors.syntax.string), "{}", theme.name);
+        }
+    }
+}
