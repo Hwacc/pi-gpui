@@ -1922,7 +1922,6 @@ impl TextElement {
             let base = window.text_style().color;
             let spans = crate::quote::styled_spans(&shaped.text, &quotes);
             let (runs, moved) = restyle(shaped.runs, &spans, |run, marker| {
-                run.font.style = gpui::FontStyle::Italic;
                 if marker {
                     run.color = run.color.opacity(0.);
                 } else if run.color == base {
