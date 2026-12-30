@@ -384,7 +384,7 @@ fn parse_shell_command(message: &str) -> Option<ShellCommand<'_>> {
 }
 
 /// Where the `!` or `!!` of a shell command is, from the first one typed.
-fn shell_prefix(message: &str) -> Option<std::ops::Range<usize>> {
+pub(crate) fn shell_prefix(message: &str) -> Option<std::ops::Range<usize>> {
     let start = message.len() - message.trim_start().len();
     let rest = &message[start..];
     let marks = if rest.starts_with("!!") { 2 } else { 1 };
@@ -2814,15 +2814,10 @@ impl ChatView {
             return None;
         }
         let cursor = composer.cursor()?;
-        // A quote is text being talked about, not a command to run.
-        if composer
-            .quote_ranges()
-            .iter()
-            .any(|range| range.start <= cursor && cursor <= range.end)
-        {
+        let (start, query) = slash::typed_token(&text, cursor)?;
+        if composer.quotes().contain(cursor) {
             return None;
         }
-        let (start, query) = slash::typed_token(&text, cursor)?;
         Some((
             start..cursor,
             slash::matching_at(&self.slash_commands, start, query),
@@ -4467,7 +4462,8 @@ impl ChatView {
                                     .collect();
                                 this.child(
                                     SelectableText::new(key("user"), display, &self.selection)
-                                        .spans(spans),
+                                        .spans(spans)
+                                        .quotes(),
                                 )
                             })
                         }),
@@ -5444,6 +5440,7 @@ impl ChatView {
             composer.set_more_context(context);
         });
         let text_now = self.composer.read(cx).text();
+        let quotes = self.composer.read(cx).quotes();
         let has_text = !text_now.trim().is_empty();
         let is_shell_input = parse_shell_command(&text_now).is_some();
         let shell = shell_prefix(&text_now);
@@ -5457,7 +5454,7 @@ impl ChatView {
         let commands = Commands {
             slash: match shell {
                 Some(_) => Vec::new(),
-                None => slash::named_ranges(&text_now, &self.slash_commands),
+                None => slash::named_ranges(&text_now, &self.slash_commands, &quotes),
             },
             shell,
         };

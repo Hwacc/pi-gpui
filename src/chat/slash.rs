@@ -10,12 +10,12 @@
 //! then does what pi does for the one at the start, and puts each skill's
 //! instructions before the message.
 
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::SharedString;
 use serde_json::Value;
 
+use crate::quote::Quotes;
 use crate::text_input::NamedCommand;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -152,13 +152,6 @@ pub(super) fn from_pi(data: &Value, workspace: &Path) -> Vec<SlashCommand> {
         .collect()
 }
 
-/// Whether `offset` falls inside one of the blockquotes `quoted`.
-fn in_quotes(quoted: &[Range<usize>], offset: usize) -> bool {
-    quoted
-        .iter()
-        .any(|range| range.start <= offset && offset <= range.end)
-}
-
 /// The command name being typed at the cursor: a word that starts with `/`
 /// and ends at the cursor. Returns where the word starts and the name so far.
 pub(super) fn typed_token(text: &str, cursor: usize) -> Option<(usize, &str)> {
@@ -234,20 +227,23 @@ pub(super) fn matching(commands: &[SlashCommand], query: &str) -> Vec<usize> {
 /// Where `text` names commands that will run: the word it starts with, and
 /// skills anywhere. Only whole names count, so `/tmp/x` stays plain text, and
 /// a quote names nothing: it is text being talked about.
-pub(super) fn named_ranges(text: &str, commands: &[SlashCommand]) -> Vec<NamedCommand> {
+pub(super) fn named_ranges(
+    text: &str,
+    commands: &[SlashCommand],
+    quotes: &Quotes,
+) -> Vec<NamedCommand> {
     let mut ranges = Vec::new();
-    let quoted = crate::quote::ranges(text);
     let mut position = 0;
     let leading_space = text.len() - text.trim_start().len();
     for word in text.split_inclusive(char::is_whitespace) {
         let start = position;
         position += word.len();
-        if in_quotes(&quoted, start) {
-            continue;
-        }
         let Some(name) = word.trim_end().strip_prefix('/') else {
             continue;
         };
+        if quotes.contain(start) {
+            continue;
+        }
         let is_first = start == leading_space;
         let name = match name.strip_prefix("skill:") {
             // A comma or a bracket after it belongs to the sentence.
@@ -279,19 +275,19 @@ fn skill_name(text: &str) -> &str {
 fn mentioned_skills<'a>(
     message: &str,
     commands: &'a [SlashCommand],
-    quoted: &[Range<usize>],
+    quotes: &Quotes,
 ) -> Vec<&'a SlashCommand> {
     let mut mentioned: Vec<&SlashCommand> = Vec::new();
     let mut position = 0;
     for word in message.split_inclusive(char::is_whitespace) {
         let start = position;
         position += word.len();
-        if in_quotes(quoted, start) {
-            continue;
-        }
         let Some(rest) = word.trim_end().strip_prefix("/skill:") else {
             continue;
         };
+        if quotes.contain(start) {
+            continue;
+        }
         // A comma or a bracket after it belongs to the sentence.
         let name = skill_name(rest);
         let skill = commands.iter().find(|command| {
@@ -341,8 +337,8 @@ fn strip_frontmatter(content: &str) -> String {
 /// before the message, which keeps its `/skill:name` words so the model sees
 /// where each one applies.
 pub(super) fn with_skills(message: &str, commands: &[SlashCommand]) -> (String, String) {
-    let quoted = crate::quote::ranges(message);
-    let mentioned = mentioned_skills(message, commands, &quoted);
+    let quotes = Quotes::of(message);
+    let mentioned = mentioned_skills(message, commands, &quotes);
     if mentioned.is_empty() {
         return (message.to_string(), message.to_string());
     }
@@ -358,7 +354,7 @@ pub(super) fn with_skills(message: &str, commands: &[SlashCommand]) -> (String, 
     for word in message.split_inclusive(char::is_whitespace) {
         let start = position;
         position += word.len();
-        if word.trim_end().starts_with("/skill:") && !in_quotes(&quoted, start) {
+        if word.trim_end().starts_with("/skill:") && !quotes.contain(start) {
             skills_named += 1;
         }
     }
@@ -445,7 +441,7 @@ mod tests {
         let mut commands = builtin();
         commands.push(skill("commit", None));
         let named = |text: &str| -> Vec<(String, bool)> {
-            named_ranges(text, &commands)
+            named_ranges(text, &commands, &Quotes::of(text))
                 .into_iter()
                 .map(|command| (text[command.range].to_string(), command.is_skill))
                 .collect()

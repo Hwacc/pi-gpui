@@ -6,29 +6,16 @@ use gpui::{AnyElement, Entity, Pixels, Point, SharedString};
 use crate::selectable::{SelectionEvent, TextSelection};
 use crate::ui::prelude::*;
 
-/// The text the menu acts on.
-pub(crate) struct SelectedText {
-    /// Markdown when the selection is part of a rendered answer, the text as
-    /// it reads when it is a plain block.
-    pub text: SharedString,
-    pub markdown: bool,
-}
-
-/// The menu at `position`, over the selection of `selection` it belongs to.
+/// The menu at `position`, over a selection in a rendered answer.
 pub(crate) fn menu(
     position: Point<Pixels>,
-    selected: SelectedText,
+    markdown: SharedString,
     selection: &Entity<TextSelection>,
 ) -> AnyElement {
     let dismiss = selection.clone();
     let copy = selection.clone();
-    let copy_text = selected.text.clone();
     let quote = selection.clone();
-    let copy_label = if selected.markdown {
-        t!("chat-copy-as-markdown")
-    } else {
-        t!("menu-copy")
-    };
+    let quoted = markdown.clone();
     PopupMenu::new("selection-menu", position)
         .on_dismiss(move |_, cx| {
             dismiss.update(cx, |selection, cx| {
@@ -38,9 +25,9 @@ pub(crate) fn menu(
         .item(
             "copy-selection",
             IconName::Copy,
-            copy_label,
+            t!("chat-copy-as-markdown"),
             move |_, _, cx| {
-                crate::platform::write_clipboard(cx, copy_text.to_string());
+                crate::platform::write_clipboard(cx, markdown.to_string());
                 copy.update(cx, |selection, cx| {
                     selection.dismiss_menu(cx);
                 });
@@ -51,7 +38,7 @@ pub(crate) fn menu(
             IconName::Quote,
             t!("chat-quote-selection"),
             move |_, _, cx| {
-                let text = selected.text.clone();
+                let text = quoted.clone();
                 quote.update(cx, |selection, cx| {
                     selection.dismiss_menu(cx);
                     cx.emit(SelectionEvent::Quote(text));

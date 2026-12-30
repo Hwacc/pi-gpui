@@ -119,33 +119,56 @@ pub(crate) fn ranges(text: &str) -> Vec<Range<usize>> {
     found
 }
 
-/// Each quoted line split into its markers (`true`, every layer) and the rest.
-pub(crate) fn styled_spans(text: &str, quotes: &[Range<usize>]) -> Vec<(Range<usize>, bool)> {
-    let mut spans = Vec::new();
-    for quote in quotes {
-        let mut start = quote.start;
-        for line in text[quote.clone()].split('\n') {
-            let end = start + line.len();
-            let marker = start + marker_len(line).min(line.len());
-            if marker > start {
-                spans.push((start..marker, true));
-            }
-            if marker < end {
-                spans.push((marker..end, false));
-            }
-            start = end + 1;
-        }
-    }
-    spans
+/// A quoted line: where its markers are, every layer of them, and how many
+/// layers those are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct QuotedLine {
+    pub marker: Range<usize>,
+    pub depth: usize,
 }
 
-/// Byte ranges of the markers at the start of the quoted lines: deleted and
-/// stepped over as one unit in the message field.
-pub(crate) fn markers(text: &str) -> Vec<Range<usize>> {
-    styled_spans(text, &ranges(text))
-        .into_iter()
-        .filter_map(|(range, marker)| marker.then_some(range))
-        .collect()
+/// The quotes in a message, found once for everyone who asks about them.
+#[derive(Debug, Default)]
+pub(crate) struct Quotes {
+    pub ranges: Vec<Range<usize>>,
+    pub lines: Vec<QuotedLine>,
+}
+
+impl Quotes {
+    pub(crate) fn of(text: &str) -> Self {
+        let ranges = ranges(text);
+        let mut lines = Vec::new();
+        for range in &ranges {
+            let mut start = range.start;
+            for line in text[range.clone()].split('\n') {
+                let marker = &line[..marker_len(line)];
+                lines.push(QuotedLine {
+                    marker: start..start + marker.len(),
+                    depth: marker.matches('>').count(),
+                });
+                start += line.len() + 1;
+            }
+        }
+        Self { ranges, lines }
+    }
+
+    /// Whether `offset` is in quoted text: text being talked about, which
+    /// runs no command and names no skill.
+    pub(crate) fn contain(&self, offset: usize) -> bool {
+        self.ranges
+            .iter()
+            .any(|range| range.start <= offset && offset <= range.end)
+    }
+
+    /// The marker that starts at `offset`.
+    pub(crate) fn marker_at(&self, offset: usize) -> Option<Range<usize>> {
+        self.markers().find(|marker| marker.start == offset)
+    }
+
+    /// Deleted and stepped over as one unit in the message field.
+    pub(crate) fn markers(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+        self.lines.iter().map(|line| line.marker.clone())
+    }
 }
 
 /// How many bytes of `line` are blockquote markers, every layer with the space
@@ -265,25 +288,6 @@ mod tests {
     }
 
     #[test]
-    fn splits_each_quoted_line_into_markers_and_text() {
-        let text = "x\n\n> a\n> \n> > b";
-        let spans: Vec<_> = styled_spans(text, &ranges(text))
-            .into_iter()
-            .map(|(range, marker)| (&text[range], marker))
-            .collect();
-        assert_eq!(
-            spans,
-            [
-                ("> ", true),
-                ("a", false),
-                ("> ", true),
-                ("> > ", true),
-                ("b", false)
-            ]
-        );
-    }
-
-    #[test]
     fn finds_the_marked_lines_of_blockquotes() {
         assert_eq!(quoted("> a\n> \n> b\n\nreply"), ["> a\n> \n> b"]);
         assert_eq!(quoted("intro\n\n> a\n\nmid\n\n> b"), ["> a", "> b"]);
@@ -295,9 +299,23 @@ mod tests {
     }
 
     #[test]
-    fn markers_cover_each_quoted_line() {
-        let text = "a\n> b\n> > c\nplain";
-        assert_eq!(markers(text), [2..4, 6..10]);
+    fn finds_the_markers_and_the_depth_of_each_quoted_line() {
+        let text = "x\n> a\n> \n> > b\nplain";
+        let lines: Vec<_> = Quotes::of(text)
+            .lines
+            .into_iter()
+            .map(|line| (&text[line.marker], line.depth))
+            .collect();
+        assert_eq!(lines, [("> ", 1), ("> ", 1), ("> > ", 2)]);
+        assert_eq!(Quotes::of(text).marker_at(2), Some(2..4));
+        assert_eq!(Quotes::of(text).marker_at(3), None);
+    }
+
+    #[test]
+    fn an_offset_is_in_a_quote_up_to_the_end_of_its_text() {
+        let quotes = Quotes::of("x\n> a\ny");
+        let inside: Vec<usize> = (0..8).filter(|offset| quotes.contain(*offset)).collect();
+        assert_eq!(inside, [2, 3, 4, 5]);
     }
 
     #[test]

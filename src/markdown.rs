@@ -16,7 +16,7 @@ use gpui::{
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::selectable::{SelectableText, SelectionGroup, SpanStyle, TextSelection};
-use crate::selection_menu::{self, SelectedText};
+use crate::selection_menu;
 use crate::settings::Settings;
 use crate::ui::prelude::*;
 
@@ -488,15 +488,9 @@ pub fn render(
     let state = selection.read(cx);
     let menu = state.menu().and_then(|position| {
         let range = state.markdown_range(&group)?;
-        let text = clipboard::selected_markdown(&nodes, range).or_else(|| state.selected_text())?;
-        Some(selection_menu::menu(
-            position,
-            SelectedText {
-                text: text.into(),
-                markdown: true,
-            },
-            &selection,
-        ))
+        let markdown =
+            clipboard::selected_markdown(&nodes, range).or_else(|| state.selected_text())?;
+        Some(selection_menu::menu(position, markdown.into(), &selection))
     });
     body.on_mouse_down(MouseButton::Right, move |event, _, cx| {
         if let Some(range) = selection.read(cx).markdown_range(&group)
