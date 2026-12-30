@@ -6,13 +6,24 @@ use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
 /// `markdown` as one blockquote: every line prefixed with `> `, an empty line
 /// as `> `, so the quote stays a single block when pi reads it back. A quote
-/// inside the selection keeps its own markers and becomes a nested quote.
+/// inside the selection keeps its own markers and becomes a nested quote,
+/// without the empty ` > ` line that Markdown from an answer opens it with.
 pub(crate) fn block(markdown: &str) -> String {
     let body = markdown.trim_matches(['\n', '\r']);
     if body.is_empty() {
         return String::new();
     }
+    let mut above = 0;
     body.lines()
+        .filter(|line| {
+            let quoted = line.trim_start_matches(" > ");
+            let layers = (line.len() - quoted.len()) / " > ".len();
+            let opens = layers > above && quoted.is_empty();
+            if !opens {
+                above = layers;
+            }
+            !opens
+        })
         .map(|line| {
             if line.is_empty() {
                 "> ".to_string()
@@ -33,6 +44,11 @@ pub(crate) fn insertion(
     range: Range<usize>,
     quoted: &str,
 ) -> (Range<usize>, String) {
+    // One quote does not split another: it goes below it.
+    let range = ranges(existing)
+        .into_iter()
+        .find(|quote| range.is_empty() && quote.start < range.start && range.start < quote.end)
+        .map_or(range, |quote| quote.end..quote.end);
     let before = existing.get(..range.start).unwrap_or_default();
     let after = existing.get(range.end..).unwrap_or_default();
     let above = before.strip_suffix('\n').unwrap_or(before);
@@ -165,6 +181,17 @@ impl Quotes {
         self.markers().find(|marker| marker.start == offset)
     }
 
+    /// Where a step from `offset` to `next` ends when it goes over a line
+    /// break to a quote: after the marker, which would show up in the middle
+    /// of the line if only the break was deleted. After an empty line the
+    /// quote moves up as it is.
+    pub(crate) fn joined(&self, text: &str, offset: usize, next: usize) -> usize {
+        if offset == 0 || text[..offset].ends_with('\n') {
+            return next;
+        }
+        self.marker_at(next).map_or(next, |marker| marker.end)
+    }
+
     /// Deleted and stepped over as one unit in the message field.
     pub(crate) fn markers(&self) -> impl Iterator<Item = Range<usize>> + '_ {
         self.lines.iter().map(|line| line.marker.clone())
@@ -246,6 +273,16 @@ mod tests {
     }
 
     #[test]
+    fn a_nested_quote_does_not_start_with_an_empty_line() {
+        let markdown = " > \n > one\n > \n >  > \n >  > two\n > \n > three";
+        assert_eq!(
+            block(markdown),
+            ">  > one\n>  > \n>  >  > two\n>  > \n>  > three"
+        );
+        assert_eq!(block("1 > 0\n\n > \n > b"), "> 1 > 0\n> \n>  > b");
+    }
+
+    #[test]
     fn puts_the_quote_on_lines_of_its_own() {
         let q = "> a";
         assert_eq!(inserted("", 0..0, q), "> a\n|");
@@ -262,6 +299,15 @@ mod tests {
         assert_eq!(inserted("> b\n", 4..4, q), "> b\n\n> a\n|");
         assert_eq!(inserted("> b", 3..3, q), "> b\n\n> a\n|");
         assert_eq!(inserted("> b", 0..0, q), "> a\n\n|> b");
+    }
+
+    #[test]
+    fn a_quote_does_not_split_another() {
+        assert_eq!(inserted("> bcd", 3..3, "> a"), "> bcd\n\n> a\n|");
+        assert_eq!(
+            inserted("> b\n> c\nmore", 2..2, "> a"),
+            "> b\n> c\n\n> a\n|more"
+        );
     }
 
     #[test]
@@ -316,6 +362,16 @@ mod tests {
         let quotes = Quotes::of("x\n> a\ny");
         let inside: Vec<usize> = (0..8).filter(|offset| quotes.contain(*offset)).collect();
         assert_eq!(inside, [2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn joining_a_line_with_a_quote_takes_the_marker() {
+        let joined = |text: &str, offset| Quotes::of(text).joined(text, offset, offset + 1);
+        assert_eq!(joined("> a\n> b", 3), 6);
+        assert_eq!(joined("a\n> b", 1), 4);
+        assert_eq!(joined("\n> b", 0), 1);
+        assert_eq!(joined("a\n\n> b", 2), 3);
+        assert_eq!(joined("> a\nb", 3), 4);
     }
 
     #[test]

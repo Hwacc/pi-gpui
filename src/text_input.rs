@@ -1043,7 +1043,13 @@ impl TextInput {
             let offset = self.snap_out_of_atomic(range.start, false);
             offset..offset
         } else {
-            self.snap_out_of_atomic(range.start, false)..self.snap_out_of_atomic(range.end, true)
+            // All of a quoted line, its marker too, or deleting a whole quote
+            // would leave an empty one.
+            let start = match self.quotes().marker_at(range.start) {
+                Some(marker) => marker.start,
+                None => self.snap_out_of_atomic(range.start, false),
+            };
+            start..self.snap_out_of_atomic(range.end, true)
         };
         self.selected_range = range;
         self.selection_reversed = reversed;
@@ -1177,7 +1183,8 @@ impl TextInput {
     }
 
     fn next_boundary(&self, offset: usize) -> usize {
-        next_boundary_with_atomics(&self.content, offset, &self.atomic_ranges())
+        let next = next_boundary_with_atomics(&self.content, offset, &self.atomic_ranges());
+        self.quotes().joined(&self.content, offset, next)
     }
 
     fn previous_word_start(&self, offset: usize) -> usize {
@@ -1299,7 +1306,12 @@ impl TextInput {
     }
 
     fn delete_word_left(&mut self, _: &DeleteWordLeft, _: &mut Window, cx: &mut Context<Self>) {
-        let target = self.previous_word_start(self.cursor_offset());
+        let cursor = self.cursor_offset();
+        let mut target = self.previous_word_start(cursor);
+        if target == cursor {
+            // Only the marker of a quote is left before the cursor.
+            target = self.previous_boundary(cursor);
+        }
         self.delete_towards(target, cx);
     }
 
