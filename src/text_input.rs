@@ -1198,10 +1198,11 @@ impl TextInput {
         }
     }
 
-    /// Offset one visual row above or below, keeping the goal column, and
-    /// whether the caret at that offset has to be drawn at the start of the
-    /// row below it (a soft wrap). `None` when there is no such row.
-    fn vertical_target(&mut self, direction: f32) -> Option<(usize, bool)> {
+    /// Offset that many visual rows below, or above for a negative number,
+    /// keeping the goal column, and whether the caret at that offset has to be
+    /// drawn at the start of the row below it (a soft wrap). `None` when there
+    /// is no such row.
+    fn vertical_target(&mut self, rows: isize) -> Option<(usize, bool)> {
         if self.content.is_empty() || self.last_layout.is_none() {
             return None;
         }
@@ -1213,14 +1214,17 @@ impl TextInput {
             .caret_position(cursor, downstream);
         let goal_x = *self.goal_x.get_or_insert(position.x);
         let mut row = position.y;
+        let mut steps = rows.unsigned_abs();
         loop {
             let (target, next) = {
                 let layout = self.last_layout.as_ref()?;
-                let next = if direction < 0. {
-                    layout.previous_row(row)
-                } else {
-                    layout.next_row(row)
-                };
+                let next = (0..steps).fold(row, |row, _| {
+                    if rows < 0 {
+                        layout.previous_row(row)
+                    } else {
+                        layout.next_row(row)
+                    }
+                });
                 let y = next + layout.line_height / 2.;
                 if y < px(0.) || y >= layout.height {
                     return None;
@@ -1228,7 +1232,7 @@ impl TextInput {
                 (layout.offset_for_position(point(goal_x, y)), next)
             };
             let snapped = self.snap_out_of_atomic(target, false);
-            let stuck = if direction < 0. {
+            let stuck = if rows < 0 {
                 snapped >= cursor
             } else {
                 snapped <= cursor
@@ -1236,8 +1240,8 @@ impl TextInput {
             // The wrap offset is shared by both rows. Down onto it, while the
             // caret is still drawn above, stays put and the caret moves below.
             let flip_down =
-                direction > 0. && snapped == cursor && !downstream && self.continues_below(cursor);
-            let flip_up = direction < 0. && snapped == cursor && downstream;
+                rows > 0 && snapped == cursor && !downstream && self.continues_below(cursor);
+            let flip_up = rows < 0 && snapped == cursor && downstream;
             if !stuck || flip_down || flip_up {
                 let below = self.caret_below(target, next);
                 return Some((target, below));
@@ -1246,6 +1250,7 @@ impl TextInput {
                 return None;
             }
             row = next;
+            steps = 1;
         }
     }
 
@@ -1355,7 +1360,7 @@ impl TextInput {
             cx.propagate();
             return;
         }
-        match self.vertical_target(-1.) {
+        match self.vertical_target(-1) {
             Some((target, below)) => {
                 // Keep the column set by vertical_target across consecutive moves.
                 let goal_x = self.goal_x;
@@ -1383,7 +1388,7 @@ impl TextInput {
             cx.propagate();
             return;
         }
-        match self.vertical_target(1.) {
+        match self.vertical_target(1) {
             Some((target, below)) => {
                 // Keep the column set by vertical_target across consecutive moves.
                 let goal_x = self.goal_x;
@@ -1447,14 +1452,14 @@ impl TextInput {
     }
 
     fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
-        let target = self.vertical_target(-1.).map_or(0, |(target, _)| target);
+        let target = self.vertical_target(-1).map_or(0, |(target, _)| target);
         self.select_to(target, cx);
     }
 
     fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
         let cursor = self.cursor_offset();
         let mut target = self
-            .vertical_target(1.)
+            .vertical_target(1)
             .map_or(self.content.len(), |(target, _)| target);
         // A selection has no caret to redraw below the wrap, so the same
         // offset would not extend it. Take the next character on that row.
