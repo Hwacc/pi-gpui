@@ -4,8 +4,9 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
-/// `markdown` as one blockquote: every line prefixed with `> `, a blank line as
-/// a bare `>`, so the quote stays a single block when pi reads it back.
+/// `markdown` as one blockquote: every line prefixed with `> `, an empty line
+/// as `> `, so the quote stays a single block when pi reads it back. A quote
+/// inside the selection keeps its own markers and becomes a nested quote.
 pub(crate) fn block(markdown: &str) -> String {
     let body = markdown.trim_matches(['\n', '\r']);
     if body.is_empty() {
@@ -14,7 +15,7 @@ pub(crate) fn block(markdown: &str) -> String {
     body.lines()
         .map(|line| {
             if line.is_empty() {
-                ">".to_string()
+                "> ".to_string()
             } else {
                 format!("> {line}")
             }
@@ -53,13 +54,11 @@ pub(crate) fn insertion(
     )
 }
 
-/// Stricter than Markdown, so `>100`, `>= 10` and `>> log` stay plain text.
+/// Stricter than Markdown, so `>100`, `>= 10`, `>> log` stay plain text, and
+/// a quote ends when its space goes, as in Copilot.
 fn is_marked(line: &str) -> bool {
     let indent = line.len() - line.trim_start_matches(' ').len();
-    indent <= 3
-        && line[indent..]
-            .strip_prefix('>')
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    indent <= 3 && line[indent..].starts_with("> ")
 }
 
 /// `text` with a blank line around every blockquote: typed right under the
@@ -120,16 +119,17 @@ pub(crate) fn ranges(text: &str) -> Vec<Range<usize>> {
     found
 }
 
-/// Each quoted line split into its `>` marker (`true`) and the rest.
+/// Each quoted line split into its markers (`true`, every layer) and the rest.
 pub(crate) fn styled_spans(text: &str, quotes: &[Range<usize>]) -> Vec<(Range<usize>, bool)> {
     let mut spans = Vec::new();
     for quote in quotes {
         let mut start = quote.start;
         for line in text[quote.clone()].split('\n') {
             let end = start + line.len();
-            let indent = line.len() - line.trim_start_matches(' ').len();
-            let marker = (start + indent + 1).min(end);
-            spans.push((start..marker, true));
+            let marker = start + marker_len(line).min(line.len());
+            if marker > start {
+                spans.push((start..marker, true));
+            }
             if marker < end {
                 spans.push((marker..end, false));
             }
@@ -137,6 +137,28 @@ pub(crate) fn styled_spans(text: &str, quotes: &[Range<usize>]) -> Vec<(Range<us
         }
     }
     spans
+}
+
+/// Byte ranges of the markers at the start of the quoted lines: deleted and
+/// stepped over as one unit in the message field.
+pub(crate) fn markers(text: &str) -> Vec<Range<usize>> {
+    styled_spans(text, &ranges(text))
+        .into_iter()
+        .filter_map(|(range, marker)| marker.then_some(range))
+        .collect()
+}
+
+/// How many bytes of `line` are blockquote markers, every layer with the space
+/// after it.
+fn marker_len(line: &str) -> usize {
+    let mut at = 0;
+    loop {
+        let indent = line[at..].len() - line[at..].trim_start_matches(' ').len();
+        if indent > 3 || !line[at + indent..].starts_with("> ") {
+            return at;
+        }
+        at += indent + 2;
+    }
 }
 
 fn marked_runs(text: &str, range: Range<usize>, found: &mut Vec<Range<usize>>) {
@@ -182,15 +204,22 @@ mod tests {
             block("first line\nsecond line"),
             "> first line\n> second line"
         );
-        assert_eq!(block("first\n\nsecond"), "> first\n>\n> second");
+        assert_eq!(block("first\n\nsecond"), "> first\n> \n> second");
         assert_eq!(block("\n**bold** and `code`\n\n"), "> **bold** and `code`");
         assert_eq!(
             block("```rust\nlet x = 1;\n```"),
             "> ```rust\n> let x = 1;\n> ```"
         );
         assert_eq!(block("   "), ">    ");
-        assert_eq!(block(" \n\n "), ">  \n>\n>  ");
+        assert_eq!(block(" \n\n "), ">  \n> \n>  ");
         assert_eq!(block("\n\n"), "");
+    }
+
+    #[test]
+    fn a_quote_inside_a_quote_keeps_its_markers() {
+        assert_eq!(block("> nested\n> > deeper"), "> > nested\n> > > deeper");
+        assert_eq!(block("  > indented\n>"), ">   > indented\n> >");
+        assert_eq!(block(">100 stays\n> > x"), "> >100 stays\n> > > x");
     }
 
     #[test]
@@ -236,8 +265,8 @@ mod tests {
     }
 
     #[test]
-    fn splits_each_quoted_line_into_marker_and_text() {
-        let text = "x\n\n> a\n>\n  > b";
+    fn splits_each_quoted_line_into_markers_and_text() {
+        let text = "x\n\n> a\n> \n> > b";
         let spans: Vec<_> = styled_spans(text, &ranges(text))
             .into_iter()
             .map(|(range, marker)| (&text[range], marker))
@@ -245,18 +274,18 @@ mod tests {
         assert_eq!(
             spans,
             [
-                (">", true),
-                (" a", false),
-                (">", true),
-                ("  >", true),
-                (" b", false)
+                ("> ", true),
+                ("a", false),
+                ("> ", true),
+                ("> > ", true),
+                ("b", false)
             ]
         );
     }
 
     #[test]
     fn finds_the_marked_lines_of_blockquotes() {
-        assert_eq!(quoted("> a\n>\n> b\n\nreply"), ["> a\n>\n> b"]);
+        assert_eq!(quoted("> a\n> \n> b\n\nreply"), ["> a\n> \n> b"]);
         assert_eq!(quoted("intro\n\n> a\n\nmid\n\n> b"), ["> a", "> b"]);
         assert_eq!(quoted("> > nested\n> outer"), ["> > nested\n> outer"]);
         assert_eq!(quoted("  > indented"), ["  > indented"]);
@@ -266,13 +295,27 @@ mod tests {
     }
 
     #[test]
+    fn markers_cover_each_quoted_line() {
+        let text = "a\n> b\n> > c\nplain";
+        assert_eq!(markers(text), [2..4, 6..10]);
+    }
+
+    #[test]
+    fn a_quote_ends_with_its_space() {
+        assert!(quoted(">").is_empty());
+        assert!(quoted(">a").is_empty());
+        assert_eq!(quoted("> "), ["> "]);
+        assert_eq!(quoted("> a\n>\nb"), ["> a"]);
+    }
+
+    #[test]
     fn leaves_other_uses_of_a_leading_angle_bracket_alone() {
         for text in [">100", ">= 10", ">> log", ">>> print(1)", ">_<", ">_ x"] {
             assert!(quoted(text).is_empty(), "{text}");
             let around = format!("before\n{text}\nafter");
             assert_eq!(separate(&around), around);
         }
-        assert_eq!(quoted(">"), [">"]);
         assert_eq!(inserted(">100", 4..4, "> a"), ">100\n> a\n|");
+        assert_eq!(quoted("> "), ["> "]);
     }
 }

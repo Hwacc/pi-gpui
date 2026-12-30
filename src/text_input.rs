@@ -304,26 +304,51 @@ impl TextLayout {
         self.line_tops[index] + self.lines[index].size(self.line_height).height
     }
 
+    /// Visual rows in hard line `index`.
+    fn rows(&self, index: usize) -> usize {
+        (self.lines[index].size(self.line_height).height / self.line_height).round() as usize
+    }
+
+    /// Visual row of hard line `index` that `top` sits in.
+    fn row_at(&self, index: usize, top: Pixels) -> usize {
+        ((top - self.line_tops[index]) / self.line_height)
+            .round()
+            .max(0.) as usize
+    }
+
+    fn row_top(&self, index: usize, row: usize) -> Pixels {
+        self.line_tops[index] + self.line_height * row as f32
+    }
+
     /// The top of the visual row below the one at `top`, past any gap.
     fn next_row(&self, top: Pixels) -> Pixels {
-        let next = top + self.line_height;
         let index = self.line_tops.partition_point(|line| *line <= top);
-        match index.checked_sub(1) {
-            Some(current) if next >= self.line_bottom(current) => {
-                self.line_tops.get(index).copied().unwrap_or(next)
-            }
-            _ => next,
+        let Some(current) = index.checked_sub(1) else {
+            return top + self.line_height;
+        };
+        let row = self.row_at(current, top);
+        if row + 1 < self.rows(current) {
+            return self.row_top(current, row + 1);
         }
+        self.line_tops
+            .get(index)
+            .copied()
+            .unwrap_or(top + self.line_height)
     }
 
     fn previous_row(&self, top: Pixels) -> Pixels {
         let index = self.line_tops.partition_point(|line| *line <= top);
-        match index.checked_sub(1) {
-            Some(current) if current > 0 && top - self.line_height < self.line_tops[current] => {
-                self.line_bottom(current - 1) - self.line_height
-            }
-            _ => top - self.line_height,
+        let Some(current) = index.checked_sub(1) else {
+            return top - self.line_height;
+        };
+        let row = self.row_at(current, top);
+        if row > 0 {
+            return self.row_top(current, row - 1);
         }
+        if current == 0 {
+            return top - self.line_height;
+        }
+        self.row_top(current - 1, self.rows(current - 1).saturating_sub(1))
     }
 
     fn line_for_offset(&self, offset: usize) -> usize {
@@ -389,9 +414,30 @@ impl TextLayout {
         Some(self.text_offset(self.line_starts[index] + local))
     }
 
-    /// Start and end of the visual (wrapped) row containing `offset`.
-    fn visual_row(&self, offset: usize) -> Range<usize> {
-        let y = self.position_for_offset(offset).y + self.line_height / 2.;
+    /// A soft wrap draws `offset` at the end of the row before. The same
+    /// offset is also the start of the row below.
+    fn continues_below(&self, offset: usize) -> bool {
+        let position = self.position_for_offset(offset);
+        let index = self.line_for_offset(self.display_offset(offset));
+        if index >= self.line_tops.len() || self.row_at(index, position.y) + 1 >= self.rows(index) {
+            return false;
+        }
+        let y = position.y + self.line_height * 1.5;
+        self.offset_for_position(point(px(0.), y)) == offset
+    }
+
+    fn caret_position(&self, offset: usize, downstream: bool) -> Point<Pixels> {
+        let position = self.position_for_offset(offset);
+        if downstream && self.continues_below(offset) {
+            point(px(0.), position.y + self.line_height)
+        } else {
+            position
+        }
+    }
+
+    /// Start and end of the visual row at `y`.
+    fn visual_row_at(&self, y: Pixels) -> Range<usize> {
+        let y = y + self.line_height / 2.;
         self.offset_for_position(point(px(0.), y))..self.offset_for_position(point(Pixels::MAX, y))
     }
 }
@@ -424,6 +470,8 @@ pub struct TextInput {
     is_selecting: bool,
     /// Column kept while moving up and down through lines of different length.
     goal_x: Option<Pixels>,
+    /// The caret sits on a soft wrap and is drawn at the start of the row below.
+    caret_downstream: bool,
     undo_stack: Vec<Snapshot>,
     redo_stack: Vec<Snapshot>,
     last_edit: Option<(EditKind, Instant)>,
@@ -476,6 +524,7 @@ impl TextInput {
             last_bounds: None,
             is_selecting: false,
             goal_x: None,
+            caret_downstream: false,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             last_edit: None,
@@ -522,6 +571,16 @@ impl TextInput {
             return Vec::new();
         }
         crate::quote::ranges(&self.content)
+    }
+
+    fn quote_markers(&self) -> Vec<Range<usize>> {
+        let shell = self
+            .commands()
+            .is_some_and(|commands| commands.shell.is_some());
+        if !self.quotes_enabled || self.masked || shell {
+            return Vec::new();
+        }
+        crate::quote::markers(&self.content)
     }
 
     /// Marks the commands in `text`, if that is still what the field holds.
@@ -571,11 +630,13 @@ impl TextInput {
             .collect()
     }
 
-    /// Ranges treated as single atomic units (attachment chips and accepted `@` mentions).
+    /// Ranges treated as single atomic units: attachment chips, accepted `@`
+    /// mentions and the invisible quote markers.
     fn atomic_ranges(&self) -> Vec<Range<usize>> {
         let mut ranges: Vec<Range<usize>> =
             self.chips().into_iter().map(|(range, _)| range).collect();
         ranges.extend(self.committed_mention_ranges());
+        ranges.extend(self.quote_markers());
         ranges.sort_by_key(|range| range.start);
         ranges
     }
@@ -745,8 +806,18 @@ impl TextInput {
             .unwrap_or_default()
     }
 
-    /// Moves an offset that falls inside a chip or committed `@` mention to an edge.
+    /// Moves an offset that falls on a quote marker, or inside a chip or
+    /// committed `@` mention, to an edge. A quote marker has nowhere to put a
+    /// cursor: it goes to the text after it, including when the caret lands on
+    /// the marker itself.
     fn snap_out_of_atomic(&self, offset: usize, prefer_end: bool) -> usize {
+        if let Some(range) = self
+            .quote_markers()
+            .into_iter()
+            .find(|range| range.start <= offset && offset < range.end)
+        {
+            return range.end;
+        }
         for range in self.atomic_ranges() {
             if range.start < offset && offset < range.end {
                 return if prefer_end { range.end } else { range.start };
@@ -947,8 +1018,12 @@ impl TextInput {
 
     fn select_range(&mut self, range: Range<usize>, reversed: bool) {
         let range = self.clamp_range(range);
-        // Chips and accepted `@` mentions are single units: cursor and selections never split them.
-        let range = if self.attachments.is_empty() && self.committed_mentions.is_empty() {
+        // Chips, accepted `@` mentions and quote markers are single units:
+        // cursor and selections never split them.
+        let range = if self.attachments.is_empty()
+            && self.committed_mentions.is_empty()
+            && self.quote_markers().is_empty()
+        {
             range
         } else if range.is_empty() {
             let offset = self.snap_out_of_atomic(range.start, false);
@@ -958,7 +1033,27 @@ impl TextInput {
         };
         self.selected_range = range;
         self.selection_reversed = reversed;
+        self.caret_downstream = false;
         self.scroll_to_cursor = true;
+    }
+
+    fn continues_below(&self, offset: usize) -> bool {
+        self.last_layout
+            .as_ref()
+            .is_some_and(|layout| layout.continues_below(offset))
+    }
+
+    /// A click on the row below a soft wrap puts the caret at the start of
+    /// that row, not at the end of the row before.
+    fn click_downstream(&self, position: Point<Pixels>, offset: usize) -> bool {
+        let (Some(layout), Some(bounds)) = (&self.last_layout, &self.last_bounds) else {
+            return false;
+        };
+        if !layout.continues_below(offset) {
+            return false;
+        }
+        let local = position - bounds.origin;
+        local.y >= layout.position_for_offset(offset).y + layout.line_height
     }
 
     fn record_undo(&mut self, kind: EditKind) {
@@ -1093,34 +1188,89 @@ impl TextInput {
     /// the first layout.
     fn row_range(&self, offset: usize) -> Range<usize> {
         match &self.last_layout {
-            Some(layout) if !self.content.is_empty() => layout.visual_row(offset),
+            Some(layout) if !self.content.is_empty() => {
+                let downstream = self.caret_downstream
+                    && self.selected_range.is_empty()
+                    && offset == self.cursor_offset();
+                layout.visual_row_at(layout.caret_position(offset, downstream).y)
+            }
             _ => self.paragraph_range_at(offset),
         }
     }
 
-    /// Offset one visual row above or below, keeping the goal column. `None`
-    /// when there is no such row.
-    fn vertical_target(&mut self, direction: f32) -> Option<usize> {
-        let layout = self.last_layout.as_ref()?;
-        if self.content.is_empty() {
+    /// Offset one visual row above or below, keeping the goal column, and
+    /// whether the caret at that offset has to be drawn at the start of the
+    /// row below it (a soft wrap). `None` when there is no such row.
+    fn vertical_target(&mut self, direction: f32) -> Option<(usize, bool)> {
+        if self.content.is_empty() || self.last_layout.is_none() {
             return None;
         }
-        let position = layout.position_for_offset(self.cursor_offset());
+        let cursor = self.cursor_offset();
+        let downstream = self.caret_downstream && self.selected_range.is_empty();
+        let position = self
+            .last_layout
+            .as_ref()?
+            .caret_position(cursor, downstream);
         let goal_x = *self.goal_x.get_or_insert(position.x);
-        let row = if direction < 0. {
-            layout.previous_row(position.y)
-        } else {
-            layout.next_row(position.y)
-        };
-        let y = row + layout.line_height / 2.;
-        if y < px(0.) || y >= layout.height {
-            return None;
+        let mut row = position.y;
+        loop {
+            let (target, next) = {
+                let layout = self.last_layout.as_ref()?;
+                let next = if direction < 0. {
+                    layout.previous_row(row)
+                } else {
+                    layout.next_row(row)
+                };
+                let y = next + layout.line_height / 2.;
+                if y < px(0.) || y >= layout.height {
+                    return None;
+                }
+                (layout.offset_for_position(point(goal_x, y)), next)
+            };
+            let snapped = self.snap_out_of_atomic(target, false);
+            let stuck = if direction < 0. {
+                snapped >= cursor
+            } else {
+                snapped <= cursor
+            };
+            // The wrap offset is shared by both rows. Down onto it, while the
+            // caret is still drawn above, stays put and the caret moves below.
+            let flip_down =
+                direction > 0. && snapped == cursor && !downstream && self.continues_below(cursor);
+            let flip_up = direction < 0. && snapped == cursor && downstream;
+            if !stuck || flip_down || flip_up {
+                let below = self.caret_below(target, next);
+                return Some((target, below));
+            }
+            if next == row {
+                return None;
+            }
+            row = next;
         }
-        Some(layout.offset_for_position(point(goal_x, y)))
+    }
+
+    /// Whether a caret at `offset` is drawn on the row below the one whose top
+    /// is `row`: true when `offset` is the soft wrap that starts that row.
+    fn caret_below(&self, offset: usize, row: Pixels) -> bool {
+        self.last_layout
+            .as_ref()
+            .is_some_and(|layout| layout.position_for_offset(offset).y != row)
     }
 
     fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
-        let target = self.previous_boundary(self.cursor_offset());
+        let cursor = self.cursor_offset();
+        let target = self.previous_boundary(cursor);
+        // The caret cannot sit before a quote marker, so a blank line above a
+        // quote that starts the field has nothing before the caret: its line
+        // break goes instead, putting the caret back at the start of the quote.
+        if target == cursor
+            && cursor == 0
+            && self.content.starts_with('\n')
+            && self.quote_markers().iter().any(|range| range.start == 1)
+        {
+            self.delete_range(0..1, cx);
+            return;
+        }
         self.delete_towards(target, cx);
     }
 
@@ -1168,11 +1318,28 @@ impl TextInput {
     }
 
     fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_range.is_empty() {
-            self.move_to(self.previous_boundary(self.cursor_offset()), cx);
-        } else {
+        if !self.selected_range.is_empty() {
             self.move_to(self.selected_range.start, cx);
+            return;
         }
+        if let Some(target) = self.previous_cursor(self.cursor_offset()) {
+            self.move_to(target, cx);
+        }
+    }
+
+    /// One step left for the caret: at the start of quoted text it skips the
+    /// invisible marker and lands at the end of the line above. A quote the
+    /// field starts with has nowhere to go, so the caret stays.
+    fn previous_cursor(&self, offset: usize) -> Option<usize> {
+        let target = self.previous_boundary(offset);
+        if self
+            .quote_markers()
+            .iter()
+            .any(|range| range.start == target)
+        {
+            return target.checked_sub(1);
+        }
+        Some(target)
     }
 
     fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
@@ -1189,13 +1356,24 @@ impl TextInput {
             return;
         }
         match self.vertical_target(-1.) {
-            Some(target) => {
+            Some((target, below)) => {
                 // Keep the column set by vertical_target across consecutive moves.
                 let goal_x = self.goal_x;
                 self.move_to(target, cx);
+                self.caret_downstream = below;
                 self.goal_x = goal_x;
             }
             None if self.edge_passthrough => cx.propagate(),
+            // A quote the field starts with has no line above it: Up makes one,
+            // so there is somewhere to type that is not inside the quote.
+            None if self
+                .quote_markers()
+                .first()
+                .is_some_and(|range| range.start == 0) =>
+            {
+                self.replace_range(0..0, "\n", cx);
+                self.move_to(0, cx);
+            }
             None => self.move_to(0, cx),
         }
     }
@@ -1206,10 +1384,11 @@ impl TextInput {
             return;
         }
         match self.vertical_target(1.) {
-            Some(target) => {
+            Some((target, below)) => {
                 // Keep the column set by vertical_target across consecutive moves.
                 let goal_x = self.goal_x;
                 self.move_to(target, cx);
+                self.caret_downstream = below;
                 self.goal_x = goal_x;
             }
             None if self.edge_passthrough => cx.propagate(),
@@ -1226,7 +1405,23 @@ impl TextInput {
     }
 
     fn line_start(&mut self, _: &LineStart, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(self.row_range(self.cursor_offset()).start, cx);
+        let start = self.row_range(self.cursor_offset()).start;
+        let start = self.quote_text_start(start);
+        self.move_to(start, cx);
+        // The start of a wrapped row is the wrap offset, drawn above unless
+        // the caret is marked as belonging to the row below.
+        if self.continues_below(self.cursor_offset()) {
+            self.caret_downstream = true;
+        }
+    }
+
+    /// A cursor at the left edge of a quoted line belongs to its text, not to
+    /// the invisible marker before it.
+    fn quote_text_start(&self, offset: usize) -> usize {
+        self.quote_markers()
+            .into_iter()
+            .find(|range| range.start == offset)
+            .map_or(offset, |range| range.end)
     }
 
     fn line_end(&mut self, _: &LineEnd, _: &mut Window, cx: &mut Context<Self>) {
@@ -1242,7 +1437,9 @@ impl TextInput {
     }
 
     fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.previous_boundary(self.cursor_offset()), cx);
+        if let Some(target) = self.previous_cursor(self.cursor_offset()) {
+            self.select_to(target, cx);
+        }
     }
 
     fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
@@ -1250,12 +1447,20 @@ impl TextInput {
     }
 
     fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
-        let target = self.vertical_target(-1.).unwrap_or(0);
+        let target = self.vertical_target(-1.).map_or(0, |(target, _)| target);
         self.select_to(target, cx);
     }
 
     fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
-        let target = self.vertical_target(1.).unwrap_or(self.content.len());
+        let cursor = self.cursor_offset();
+        let mut target = self
+            .vertical_target(1.)
+            .map_or(self.content.len(), |(target, _)| target);
+        // A selection has no caret to redraw below the wrap, so the same
+        // offset would not extend it. Take the next character on that row.
+        if self.snap_out_of_atomic(target, false) == cursor && self.continues_below(cursor) {
+            target = self.next_boundary(cursor);
+        }
         self.select_to(target, cx);
     }
 
@@ -1273,7 +1478,10 @@ impl TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_to(self.row_range(self.cursor_offset()).start, cx);
+        self.select_to(
+            self.quote_text_start(self.row_range(self.cursor_offset()).start),
+            cx,
+        );
     }
 
     fn select_to_line_end(&mut self, _: &SelectToLineEnd, _: &mut Window, cx: &mut Context<Self>) {
@@ -1437,6 +1645,8 @@ impl TextInput {
                     self.select_to(offset, cx);
                 } else {
                     self.select_range(offset..offset, false);
+                    self.caret_downstream =
+                        self.click_downstream(event.position, self.cursor_offset());
                 }
             }
         }
@@ -1714,7 +1924,7 @@ impl TextElement {
             let (runs, moved) = restyle(shaped.runs, &spans, |run, marker| {
                 run.font.style = gpui::FontStyle::Italic;
                 if marker {
-                    run.color = colors.text_accent;
+                    run.color = run.color.opacity(0.);
                 } else if run.color == base {
                     run.color = colors.text_muted;
                 }
@@ -2017,7 +2227,7 @@ impl Element for TextElement {
             let position = if input.content.is_empty() {
                 point(px(0.), px(0.))
             } else {
-                layout.position_for_offset(input.cursor_offset())
+                layout.caret_position(input.cursor_offset(), input.caret_downstream)
             };
             cursor = Some(fill(
                 Bounds::new(bounds.origin + position, size(px(2.), line_height)),
@@ -2056,7 +2266,10 @@ impl Element for TextElement {
             } else {
                 input.cursor_offset()
             };
-            let cursor_top = bounds.origin.y + layout.position_for_offset(cursor_offset).y;
+            let cursor_top = bounds.origin.y
+                + layout
+                    .caret_position(cursor_offset, input.caret_downstream)
+                    .y;
             let cursor_bottom = cursor_top + line_height;
             let mut offset = input.scroll_handle.offset();
             if viewport.size.height > px(0.) {

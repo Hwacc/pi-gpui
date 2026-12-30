@@ -222,7 +222,8 @@ impl TextInput {
         let page = (self.scroll_handle.bounds().size.height / line_height - 1.).floor();
         let target = self.vertical_target(direction * page.max(1.));
         let goal_x = self.goal_x;
-        self.move_to(target.unwrap_or(last), cx);
+        let offset = target.map_or(last, |(target, _)| target);
+        self.move_to(offset, cx);
         self.goal_x = goal_x;
     }
 
