@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use gpui::SharedString;
 use serde_json::Value;
 
+use crate::quote::Quotes;
 use crate::text_input::NamedCommand;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -224,8 +225,13 @@ pub(super) fn matching(commands: &[SlashCommand], query: &str) -> Vec<usize> {
 }
 
 /// Where `text` names commands that will run: the word it starts with, and
-/// skills anywhere. Only whole names count, so `/tmp/x` stays plain text.
-pub(super) fn named_ranges(text: &str, commands: &[SlashCommand]) -> Vec<NamedCommand> {
+/// skills anywhere. Only whole names count, so `/tmp/x` stays plain text, and
+/// a quote names nothing: it is text being talked about.
+pub(super) fn named_ranges(
+    text: &str,
+    commands: &[SlashCommand],
+    quotes: &Quotes,
+) -> Vec<NamedCommand> {
     let mut ranges = Vec::new();
     let mut position = 0;
     let leading_space = text.len() - text.trim_start().len();
@@ -235,6 +241,9 @@ pub(super) fn named_ranges(text: &str, commands: &[SlashCommand]) -> Vec<NamedCo
         let Some(name) = word.trim_end().strip_prefix('/') else {
             continue;
         };
+        if quotes.contain(start) {
+            continue;
+        }
         let is_first = start == leading_space;
         let name = match name.strip_prefix("skill:") {
             // A comma or a bracket after it belongs to the sentence.
@@ -261,13 +270,24 @@ fn skill_name(text: &str) -> &str {
     &text[..end]
 }
 
-/// Skills named in `message` as `/skill:name`, in order and each once.
-fn mentioned_skills<'a>(message: &str, commands: &'a [SlashCommand]) -> Vec<&'a SlashCommand> {
+/// Skills named in `message` as `/skill:name`, in order and each once. Quotes
+/// name none: they are text the message talks about.
+fn mentioned_skills<'a>(
+    message: &str,
+    commands: &'a [SlashCommand],
+    quotes: &Quotes,
+) -> Vec<&'a SlashCommand> {
     let mut mentioned: Vec<&SlashCommand> = Vec::new();
-    for word in message.split_whitespace() {
-        let Some(rest) = word.strip_prefix("/skill:") else {
+    let mut position = 0;
+    for word in message.split_inclusive(char::is_whitespace) {
+        let start = position;
+        position += word.len();
+        let Some(rest) = word.trim_end().strip_prefix("/skill:") else {
             continue;
         };
+        if quotes.contain(start) {
+            continue;
+        }
         // A comma or a bracket after it belongs to the sentence.
         let name = skill_name(rest);
         let skill = commands.iter().find(|command| {
@@ -317,7 +337,8 @@ fn strip_frontmatter(content: &str) -> String {
 /// before the message, which keeps its `/skill:name` words so the model sees
 /// where each one applies.
 pub(super) fn with_skills(message: &str, commands: &[SlashCommand]) -> (String, String) {
-    let mentioned = mentioned_skills(message, commands);
+    let quotes = Quotes::of(message);
+    let mentioned = mentioned_skills(message, commands, &quotes);
     if mentioned.is_empty() {
         return (message.to_string(), message.to_string());
     }
@@ -328,10 +349,15 @@ pub(super) fn with_skills(message: &str, commands: &[SlashCommand]) -> (String, 
     if blocks.is_empty() {
         return (message.to_string(), message.to_string());
     }
-    let skills_named = message
-        .split_whitespace()
-        .filter(|word| word.starts_with("/skill:"))
-        .count();
+    let mut skills_named = 0;
+    let mut position = 0;
+    for word in message.split_inclusive(char::is_whitespace) {
+        let start = position;
+        position += word.len();
+        if word.trim_end().starts_with("/skill:") && !quotes.contain(start) {
+            skills_named += 1;
+        }
+    }
     // pi takes the name up to the first space and the rest as the request.
     let leading = message
         .split_once(' ')
@@ -415,7 +441,7 @@ mod tests {
         let mut commands = builtin();
         commands.push(skill("commit", None));
         let named = |text: &str| -> Vec<(String, bool)> {
-            named_ranges(text, &commands)
+            named_ranges(text, &commands, &Quotes::of(text))
                 .into_iter()
                 .map(|command| (text[command.range].to_string(), command.is_skill))
                 .collect()
@@ -433,6 +459,12 @@ mod tests {
         assert!(named("/comp").is_empty());
         assert!(named("/tmp/x and /compact").is_empty());
         assert!(named("/skill:nope /").is_empty());
+        // A quote names nothing: it is text being talked about.
+        assert!(named("> /skill:commit").is_empty());
+        assert_eq!(
+            named("> /skill:commit\nwhy /skill:commit"),
+            [("/skill:commit".into(), true)]
+        );
     }
 
     #[test]
@@ -485,6 +517,27 @@ mod tests {
         // Unknown names and plain text stay as they are.
         let (sent, _) = with_skills("see /skill:nope and /tmp/x", &commands);
         assert_eq!(sent, "see /skill:nope and /tmp/x");
+
+        // A quoted skill is not loaded, and does not keep the leading one from
+        // going as pi's own case.
+        let (sent, kept) = with_skills("> /skill:commit\nfix /skill:plain", &commands);
+        assert_eq!(sent, kept);
+        assert_eq!(
+            sent,
+            format!(
+                "{}\n\n> /skill:commit\nfix /skill:plain",
+                block("plain", &plain, "No header here.")
+            )
+        );
+        let (sent, kept) = with_skills("/skill:commit fix\n> /skill:plain", &commands);
+        assert_eq!(sent, "/skill:commit fix\n> /skill:plain");
+        assert_eq!(
+            kept,
+            format!(
+                "{}\n\nfix\n> /skill:plain",
+                block("commit", &commit, "Write a commit.")
+            )
+        );
         let _ = std::fs::remove_dir_all(&directory);
     }
 

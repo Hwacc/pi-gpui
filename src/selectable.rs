@@ -19,8 +19,9 @@ use gpui::{
     fill, point, prelude::*, px, relative, size,
 };
 
+use crate::quote::Quotes;
 use crate::settings::Settings;
-use crate::text_input::{TextLayout, paragraph_range_at, word_range_at};
+use crate::text_input::{TextLayout, paragraph_range_at, quotes, word_range_at};
 use crate::ui::{ActiveTheme as _, Color, LabelSize};
 
 /// Inline formatting for a byte range of a [`SelectableText`].
@@ -104,10 +105,12 @@ impl SelectionGroup {
     }
 }
 
-/// Raised for the owning view by a click in the text.
+/// Raised for the owning view by a click or the menu of a selection.
 pub enum SelectionEvent {
     /// An `@file` mention was clicked.
     OpenMention(SharedString),
+    /// "Quote" was picked in the menu: the selected text as Markdown.
+    Quote(SharedString),
 }
 
 pub struct TextSelection {
@@ -115,7 +118,8 @@ pub struct TextSelection {
     block: Option<SharedString>,
     /// Keep the selected document, not its transient layout geometry.
     group: Option<SharedString>,
-    markdown_menu: Option<Point<Pixels>>,
+    /// Where the selection menu is open, while it is.
+    menu: Option<Point<Pixels>>,
     text: SharedString,
     anchor: usize,
     head: usize,
@@ -153,7 +157,7 @@ impl TextSelection {
         Self {
             block: None,
             group: None,
-            markdown_menu: None,
+            menu: None,
             text: SharedString::default(),
             anchor: 0,
             head: 0,
@@ -260,17 +264,17 @@ impl TextSelection {
         (*key == group.key && !range.is_empty()).then_some(range)
     }
 
-    pub(crate) fn markdown_menu(&self) -> Option<Point<Pixels>> {
-        self.markdown_menu
+    pub(crate) fn menu(&self) -> Option<Point<Pixels>> {
+        self.menu
     }
 
-    pub(crate) fn show_markdown_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        self.markdown_menu = Some(position);
+    pub(crate) fn show_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.menu = Some(position);
         cx.notify();
     }
 
-    pub(crate) fn dismiss_markdown_menu(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.markdown_menu.take().is_some() {
+    pub(crate) fn dismiss_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.menu.take().is_some() {
             cx.notify();
             true
         } else {
@@ -282,7 +286,7 @@ impl TextSelection {
         if self.block.take().is_some() {
             self.group = None;
             self.text = SharedString::default();
-            self.markdown_menu = None;
+            self.menu = None;
             self.dragging = false;
             cx.notify();
         }
@@ -318,7 +322,7 @@ impl TextSelection {
         let start = group.map_or(0, |(_, start)| *start);
         self.block = Some(element);
         self.group = group.map(|(group, _)| group.key.clone());
-        self.markdown_menu = None;
+        self.menu = None;
         self.text = group.map_or(text, |(group, _)| group.text.clone());
         self.anchor = start + range.start;
         self.head = start + range.end;
@@ -384,6 +388,7 @@ pub struct SelectableText {
     /// Wrap only text whose shaped lines are wider than the element.
     wrap_when_wider: bool,
     spans: Rc<[(Range<usize>, SpanStyle)]>,
+    quotes: Rc<Quotes>,
 }
 
 impl SelectableText {
@@ -407,6 +412,7 @@ impl SelectableText {
             no_wrap: false,
             wrap_when_wider: false,
             spans: Rc::from([]),
+            quotes: Rc::default(),
         }
     }
 
@@ -437,6 +443,13 @@ impl SelectableText {
     /// Sorted, non-overlapping styled ranges.
     pub fn spans(mut self, spans: Vec<(Range<usize>, SpanStyle)>) -> Self {
         self.spans = spans.into();
+        self
+    }
+
+    /// Lines quoted with `> ` look like the quotes in an answer. Selecting and
+    /// copying work on the text itself.
+    pub(crate) fn quotes(mut self) -> Self {
+        self.quotes = Rc::new(Quotes::of(&self.text));
         self
     }
 
@@ -594,9 +607,10 @@ impl SelectableText {
             &runs,
             width,
             self.wrap_when_wider,
+            &self.quotes,
             window,
         );
-        Some(TextLayout::new(lines?, line_height))
+        Some(TextLayout::new(lines?, line_height).with_quotes(&self.quotes, px(0.)))
     }
 }
 
@@ -608,6 +622,7 @@ fn shape_lines(
     runs: &[TextRun],
     width: Option<Pixels>,
     wrap_when_wider: bool,
+    quotes: &Quotes,
     window: &mut Window,
 ) -> Option<Vec<gpui::WrappedLine>> {
     let text_system = window.text_system();
@@ -622,10 +637,7 @@ fn shape_lines(
             return Some(unwrapped.into_vec());
         }
     }
-    text_system
-        .shape_text(text.clone(), font_size, runs, width, None)
-        .ok()
-        .map(|lines| lines.into_vec())
+    quotes::shape(text, font_size, runs, width, quotes, window)
 }
 
 impl IntoElement for SelectableText {
@@ -674,6 +686,7 @@ impl Element for SelectableText {
         let text = self.text.clone();
         let no_wrap = self.no_wrap;
         let wrap_when_wider = self.wrap_when_wider;
+        let quotes = self.quotes.clone();
         let mut style = Style::default();
         if no_wrap {
             // Natural width; a scrolling parent shows what does not fit.
@@ -695,8 +708,16 @@ impl Element for SelectableText {
                         _ => None,
                     })
                 };
-                let lines = shape_lines(&text, font_size, &runs, width, wrap_when_wider, window)
-                    .unwrap_or_default();
+                let lines = shape_lines(
+                    &text,
+                    font_size,
+                    &runs,
+                    width,
+                    wrap_when_wider,
+                    &quotes,
+                    window,
+                )
+                .unwrap_or_default();
                 let height = lines
                     .iter()
                     .map(|line| line.size(line_height).height)
@@ -841,10 +862,14 @@ impl Element for SelectableText {
         for mark in prepaint.marks.drain(..) {
             window.paint_quad(mark);
         }
-        for (line, top) in layout.lines.iter().zip(&layout.line_tops) {
+        for bar in layout.quote_bars() {
+            window.paint_quad(fill(bar + origin, cx.theme().colors.border));
+        }
+        for (index, (line, top)) in layout.lines.iter().zip(&layout.line_tops).enumerate() {
+            let line_origin = origin + point(layout.line_left(index), *top);
             if !self.spans.is_empty() {
                 line.paint_background(
-                    bounds.origin + point(px(0.), *top),
+                    line_origin,
                     layout.line_height,
                     TextAlign::Left,
                     None,
@@ -854,7 +879,7 @@ impl Element for SelectableText {
                 .ok();
             }
             if let Err(error) = line.paint(
-                bounds.origin + point(px(0.), *top),
+                line_origin,
                 layout.line_height,
                 TextAlign::Left,
                 None,
@@ -1014,12 +1039,16 @@ fn range_rects(
     if let Some(first) = text.get(range.start..).and_then(|rest| rest.chars().next()) {
         let after = layout.position_for_offset(range.start + first.len_utf8());
         if after.y > start.y {
-            start = point(px(0.), after.y);
+            start = point(layout.row_left(after.y), after.y);
         }
     }
     let mut row_top = start.y;
     while row_top <= end.y {
-        let left = if row_top == start.y { start.x } else { px(0.) };
+        let left = if row_top == start.y {
+            start.x
+        } else {
+            layout.row_left(row_top)
+        };
         let right = if row_top == end.y {
             end.x
         } else {

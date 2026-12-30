@@ -37,6 +37,7 @@ use crate::jsonl::{Ending, JsonlMessage, JsonlProcess, LinkChange};
 use crate::markdown;
 use crate::pi::{self, Installation};
 use crate::plugins::{self, CommandContext, PluginEvent, PluginRegistry};
+use crate::quote;
 use crate::remote_path;
 use crate::selectable::{SelectableText, SelectionEvent, TextSelection};
 use crate::session_links::{self, KnownProjects, LinkSpec, LinkState, SessionLinkRule};
@@ -383,7 +384,7 @@ fn parse_shell_command(message: &str) -> Option<ShellCommand<'_>> {
 }
 
 /// Where the `!` or `!!` of a shell command is, from the first one typed.
-fn shell_prefix(message: &str) -> Option<std::ops::Range<usize>> {
+pub(crate) fn shell_prefix(message: &str) -> Option<std::ops::Range<usize>> {
     let start = message.len() - message.trim_start().len();
     let rest = &message[start..];
     let marks = if rest.starts_with("!!") { 2 } else { 1 };
@@ -933,7 +934,8 @@ impl ChatView {
         let composer = cx.new(|cx| {
             let mut input = TextInput::new(composer_placeholder(), cx)
                 .with_attachments()
-                .with_mentions();
+                .with_mentions()
+                .with_quotes();
             if let Some(draft) = drafts::get(&draft_owner, cx) {
                 input.set_draft(draft, cx);
             }
@@ -1017,12 +1019,17 @@ impl ChatView {
             cx.new(|_| TextSelection::new(focus_handle.clone()).with_link_base(link_base));
         let selection_subscriptions = [
             cx.observe(&selection, |_, _, cx| cx.notify()),
-            cx.subscribe(&selection, |this, _, event: &SelectionEvent, cx| {
-                let SelectionEvent::OpenMention(mention) = event;
-                if let Some(target) = FileTarget::from_mention(mention) {
-                    this.open_file_target(target, cx);
-                }
-            }),
+            cx.subscribe(
+                &selection,
+                |this, _, event: &SelectionEvent, cx| match event {
+                    SelectionEvent::OpenMention(mention) => {
+                        if let Some(target) = FileTarget::from_mention(mention) {
+                            this.open_file_target(target, cx);
+                        }
+                    }
+                    SelectionEvent::Quote(text) => this.quote(text, cx),
+                },
+            ),
         ];
         let mut this = Self {
             handle,
@@ -1613,7 +1620,7 @@ impl ChatView {
             return;
         }
 
-        let text = text.clone();
+        let text = quote::separate(&text);
         let files = self.composer.read(cx).draft().attachments;
         self.deliver(text, files, Origin::Composer, cx);
     }
@@ -1646,7 +1653,7 @@ impl ChatView {
         self.queue.push(QueuedMessage {
             id: self.last_queued,
             draft,
-            text,
+            text: quote::separate(&text),
         });
         self.history_index = None;
         self.history_recalled = None;
@@ -1775,7 +1782,9 @@ impl ChatView {
                 this.preparing = false;
                 let still_wanted = match origin {
                     // Edited meanwhile: the person decides again.
-                    Origin::Composer => this.composer.read(cx).submit_text() == text,
+                    Origin::Composer => {
+                        quote::separate(&this.composer.read(cx).submit_text()) == text
+                    }
                     // Taken out of the queue, or pi has other work by now.
                     Origin::Queue { id, steer } => {
                         this.queue.iter().any(|message| message.id == id)
@@ -2773,8 +2782,7 @@ impl ChatView {
             self.close_model_picker(window, cx);
             return true;
         }
-        self.selection
-            .update(cx, TextSelection::dismiss_markdown_menu)
+        self.selection.update(cx, TextSelection::dismiss_menu)
     }
 
     fn close_usage(&mut self, cx: &mut Context<Self>) {
@@ -2807,6 +2815,9 @@ impl ChatView {
         }
         let cursor = composer.cursor()?;
         let (start, query) = slash::typed_token(&text, cursor)?;
+        if composer.quotes().contain(cursor) {
+            return None;
+        }
         Some((
             start..cursor,
             slash::matching_at(&self.slash_commands, start, query),
@@ -2980,6 +2991,22 @@ impl ChatView {
         });
         self.mention_highlight = 0;
         self.mention_scroll.scroll_to_item(0);
+        cx.notify();
+    }
+
+    /// Puts the quoted selection in the composer, ready to be answered.
+    fn quote(&mut self, markdown: &str, cx: &mut Context<Self>) {
+        let quoted = quote::block(markdown);
+        if quoted.is_empty() {
+            return;
+        }
+        self.composer.update(cx, |composer, cx| {
+            let (range, insertion) =
+                quote::insertion(&composer.text(), composer.selection(), &quoted);
+            composer.replace_range(range, &insertion, cx);
+        });
+        self.save_draft(cx);
+        self.focus_composer = true;
         cx.notify();
     }
 
@@ -4435,7 +4462,8 @@ impl ChatView {
                                     .collect();
                                 this.child(
                                     SelectableText::new(key("user"), display, &self.selection)
-                                        .spans(spans),
+                                        .spans(spans)
+                                        .quotes(),
                                 )
                             })
                         }),
@@ -5412,6 +5440,7 @@ impl ChatView {
             composer.set_more_context(context);
         });
         let text_now = self.composer.read(cx).text();
+        let quotes = self.composer.read(cx).quotes();
         let has_text = !text_now.trim().is_empty();
         let is_shell_input = parse_shell_command(&text_now).is_some();
         let shell = shell_prefix(&text_now);
@@ -5425,7 +5454,7 @@ impl ChatView {
         let commands = Commands {
             slash: match shell {
                 Some(_) => Vec::new(),
-                None => slash::named_ranges(&text_now, &self.slash_commands),
+                None => slash::named_ranges(&text_now, &self.slash_commands, &quotes),
             },
             shell,
         };
@@ -5763,7 +5792,7 @@ impl Render for ChatView {
                 )
                 .child(Scrollbar::new("chat-scrollbar", self.list_state.clone()))
                 .children(self.render_find_bar(cx))
-                .when(self.selection.read(cx).markdown_menu().is_some(), |this| {
+                .when(self.selection.read(cx).menu().is_some(), |this| {
                     // Keep trackpad momentum from moving the row behind the open menu.
                     this.child(
                         div()

@@ -11,12 +11,12 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, Entity, FontWeight, GlobalElementId, Hsla,
-    LayoutId, MouseButton, Pixels, ScrollHandle, SharedString, TextRun, Window, anchored, deferred,
-    div, px,
+    LayoutId, MouseButton, Pixels, ScrollHandle, SharedString, TextRun, Window, div, px,
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::selectable::{SelectableText, SelectionGroup, SpanStyle, TextSelection};
+use crate::selection_menu;
 use crate::settings::Settings;
 use crate::ui::prelude::*;
 
@@ -486,66 +486,18 @@ pub fn render(
         }));
     let selection = selection.clone();
     let state = selection.read(cx);
-    let menu = state.markdown_menu().and_then(|position| {
+    let menu = state.menu().and_then(|position| {
         let range = state.markdown_range(&group)?;
-        let colors = &cx.theme().colors;
-        let dismiss = selection.clone();
-        let copy = selection.clone();
-        // Looks like the other context menus in the app.
-        let item = h_flex()
-            .id("copy-markdown")
-            .h(ui_px(28., cx))
-            .px(px(8.))
-            .gap(px(8.))
-            .rounded(px(5.))
-            .cursor_pointer()
-            .hover(|style| style.bg(colors.element_hover))
-            .child(
-                Icon::new(IconName::Copy)
-                    .size(IconSize::XSmall)
-                    .color(Color::Default),
-            )
-            .child(Label::new(t!("chat-copy-as-markdown")).size(LabelSize::Small))
-            .on_click(move |_, _, cx| {
-                if let Some(markdown) = clipboard::selected_markdown(&nodes, range.clone()) {
-                    crate::platform::write_clipboard(cx, markdown);
-                }
-                copy.update(cx, |selection, cx| {
-                    selection.dismiss_markdown_menu(cx);
-                });
-            });
-        Some(
-            deferred(
-                anchored().position(position).child(
-                    v_flex()
-                        .id("markdown-selection-menu")
-                        .p(px(4.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.elevated_surface_background)
-                        .shadow_lg()
-                        .occlude()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_mouse_down_out(move |_, _, cx| {
-                            dismiss.update(cx, |selection, cx| {
-                                selection.dismiss_markdown_menu(cx);
-                            });
-                        })
-                        .child(item),
-                ),
-            )
-            .with_priority(1),
-        )
+        let markdown =
+            clipboard::selected_markdown(&nodes, range).or_else(|| state.selected_text())?;
+        Some(selection_menu::menu(position, markdown.into(), &selection))
     });
     body.on_mouse_down(MouseButton::Right, move |event, _, cx| {
         if let Some(range) = selection.read(cx).markdown_range(&group)
             && let Some(offset) = group.offset_for_position(event.position)
             && (range.start..=range.end).contains(&offset)
         {
-            selection.update(cx, |selection, cx| {
-                selection.show_markdown_menu(event.position, cx)
-            });
+            selection.update(cx, |selection, cx| selection.show_menu(event.position, cx));
             cx.stop_propagation();
         }
     })

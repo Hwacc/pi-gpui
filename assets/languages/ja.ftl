@@ -335,6 +335,7 @@ chat-speed-detail = { $seconds } 秒で { $tokens } トークン
 chat-copy-code = コードをコピー
 chat-copy-as-markdown = Markdown としてコピー
 chat-copy-message = メッセージをコピー
+chat-quote-selection = 引用
 # pi が理由を返さないときの「再試行 2/3: …」の中。
 chat-provider-error-short = プロバイダーエラー
 

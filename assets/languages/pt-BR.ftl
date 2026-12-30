@@ -339,6 +339,7 @@ chat-speed-detail = { $tokens } tokens em { $seconds } s
 chat-copy-code = Copiar código
 chat-copy-as-markdown = Copiar como Markdown
 chat-copy-message = Copiar mensagem
+chat-quote-selection = Citar
 # Inside "Retry 2/3: …" when pi gives no reason.
 chat-provider-error-short = erro do provedor
 

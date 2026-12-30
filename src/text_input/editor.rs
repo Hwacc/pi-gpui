@@ -208,21 +208,23 @@ impl TextInput {
     }
 
     pub(super) fn page_up(&mut self, _: &PageUp, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_page(-1., 0, cx);
+        self.move_page(-1, 0, cx);
     }
 
     pub(super) fn page_down(&mut self, _: &PageDown, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_page(1., self.content.len(), cx);
+        self.move_page(1, self.content.len(), cx);
     }
 
-    fn move_page(&mut self, direction: f32, last: usize, cx: &mut Context<Self>) {
+    fn move_page(&mut self, direction: isize, last: usize, cx: &mut Context<Self>) {
         let Some(line_height) = self.last_layout.as_ref().map(|layout| layout.line_height) else {
             return;
         };
         let page = (self.scroll_handle.bounds().size.height / line_height - 1.).floor();
-        let target = self.vertical_target(direction * page.max(1.));
+        let target = self.vertical_target(direction * page.max(1.) as isize);
         let goal_x = self.goal_x;
-        self.move_to(target.unwrap_or(last), cx);
+        let (offset, below) = target.unwrap_or((last, false));
+        self.move_to(offset, cx);
+        self.caret_downstream = below;
         self.goal_x = goal_x;
     }
 

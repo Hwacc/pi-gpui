@@ -73,6 +73,7 @@ icons! {
     PanelRight => "panel_right",
     Pencil => "pencil",
     Plus => "plus",
+    Quote => "quote",
     Refresh => "refresh",
     Restore => "restore",
     Search => "search",
