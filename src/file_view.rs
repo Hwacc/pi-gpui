@@ -599,8 +599,7 @@ impl FileView {
 
     /// Closes the menu over the text. `false` when there is none.
     pub fn close_popup(&mut self, cx: &mut Context<Self>) -> bool {
-        self.selection
-            .update(cx, TextSelection::dismiss_markdown_menu)
+        self.selection.update(cx, TextSelection::dismiss_menu)
     }
 
     /// Brings a 1-based line into view and marks its number. A tab that was

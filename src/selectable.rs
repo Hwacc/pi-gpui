@@ -104,10 +104,13 @@ impl SelectionGroup {
     }
 }
 
-/// Raised for the owning view by a click in the text.
+/// Raised for the owning view by a click or the menu of a selection.
 pub enum SelectionEvent {
     /// An `@file` mention was clicked.
     OpenMention(SharedString),
+    /// "Quote" was picked in the menu: the selected text, as Markdown where
+    /// it came from a rendered answer.
+    Quote(SharedString),
 }
 
 pub struct TextSelection {
@@ -115,7 +118,8 @@ pub struct TextSelection {
     block: Option<SharedString>,
     /// Keep the selected document, not its transient layout geometry.
     group: Option<SharedString>,
-    markdown_menu: Option<Point<Pixels>>,
+    /// Where the selection menu is open, while it is.
+    menu: Option<Point<Pixels>>,
     text: SharedString,
     anchor: usize,
     head: usize,
@@ -153,7 +157,7 @@ impl TextSelection {
         Self {
             block: None,
             group: None,
-            markdown_menu: None,
+            menu: None,
             text: SharedString::default(),
             anchor: 0,
             head: 0,
@@ -260,17 +264,17 @@ impl TextSelection {
         (*key == group.key && !range.is_empty()).then_some(range)
     }
 
-    pub(crate) fn markdown_menu(&self) -> Option<Point<Pixels>> {
-        self.markdown_menu
+    pub(crate) fn menu(&self) -> Option<Point<Pixels>> {
+        self.menu
     }
 
-    pub(crate) fn show_markdown_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        self.markdown_menu = Some(position);
+    pub(crate) fn show_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.menu = Some(position);
         cx.notify();
     }
 
-    pub(crate) fn dismiss_markdown_menu(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.markdown_menu.take().is_some() {
+    pub(crate) fn dismiss_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.menu.take().is_some() {
             cx.notify();
             true
         } else {
@@ -282,7 +286,7 @@ impl TextSelection {
         if self.block.take().is_some() {
             self.group = None;
             self.text = SharedString::default();
-            self.markdown_menu = None;
+            self.menu = None;
             self.dragging = false;
             cx.notify();
         }
@@ -318,7 +322,7 @@ impl TextSelection {
         let start = group.map_or(0, |(_, start)| *start);
         self.block = Some(element);
         self.group = group.map(|(group, _)| group.key.clone());
-        self.markdown_menu = None;
+        self.menu = None;
         self.text = group.map_or(text, |(group, _)| group.text.clone());
         self.anchor = start + range.start;
         self.head = start + range.end;

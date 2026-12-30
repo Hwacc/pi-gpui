@@ -28,6 +28,7 @@ pub mod editor;
 pub const KEY_CONTEXT: &str = "TextInput";
 /// Height of a line of the field at interface scale 1.
 const LINE_HEIGHT: f32 = 22.;
+const QUOTE_GAP: f32 = 6.;
 /// Room the height limit leaves for the padding above and below the lines.
 const MAX_HEIGHT_PADDING: f32 = 18.;
 const MAX_VISIBLE_LINES: f32 = 10.;
@@ -283,6 +284,48 @@ impl TextLayout {
         }
     }
 
+    fn space_around(&mut self, ranges: &[Range<usize>], gap: Pixels) {
+        for range in ranges {
+            let first = self.line_for_offset(range.start);
+            let next = self.line_for_offset(range.end) + 1;
+            for index in [first, next] {
+                if index == 0 || index >= self.line_tops.len() {
+                    continue;
+                }
+                for top in &mut self.line_tops[index..] {
+                    *top += gap;
+                }
+                self.height += gap;
+            }
+        }
+    }
+
+    fn line_bottom(&self, index: usize) -> Pixels {
+        self.line_tops[index] + self.lines[index].size(self.line_height).height
+    }
+
+    /// The top of the visual row below the one at `top`, past any gap.
+    fn next_row(&self, top: Pixels) -> Pixels {
+        let next = top + self.line_height;
+        let index = self.line_tops.partition_point(|line| *line <= top);
+        match index.checked_sub(1) {
+            Some(current) if next >= self.line_bottom(current) => {
+                self.line_tops.get(index).copied().unwrap_or(next)
+            }
+            _ => next,
+        }
+    }
+
+    fn previous_row(&self, top: Pixels) -> Pixels {
+        let index = self.line_tops.partition_point(|line| *line <= top);
+        match index.checked_sub(1) {
+            Some(current) if current > 0 && top - self.line_height < self.line_tops[current] => {
+                self.line_bottom(current - 1) - self.line_height
+            }
+            _ => top - self.line_height,
+        }
+    }
+
     fn line_for_offset(&self, offset: usize) -> usize {
         self.line_starts
             .iter()
@@ -394,6 +437,7 @@ pub struct TextInput {
     attachments_enabled: bool,
     /// Highlight `@` file mentions in the composer, like chips.
     mentions_enabled: bool,
+    quotes_enabled: bool,
     /// Accepted `@file` tokens (`@path` or `@"path with spaces"`): treated as
     /// single units by cursor movement and deletion while keeping plain text
     /// for undo and redo.
@@ -440,6 +484,7 @@ impl TextInput {
             plugin_insertion: None,
             attachments_enabled: false,
             mentions_enabled: false,
+            quotes_enabled: false,
             committed_mentions: Vec::new(),
             commands: None,
             attachments: Vec::new(),
@@ -462,6 +507,21 @@ impl TextInput {
     pub fn with_mentions(mut self) -> Self {
         self.mentions_enabled = true;
         self
+    }
+
+    pub fn with_quotes(mut self) -> Self {
+        self.quotes_enabled = true;
+        self
+    }
+
+    pub(crate) fn quote_ranges(&self) -> Vec<Range<usize>> {
+        let shell = self
+            .commands()
+            .is_some_and(|commands| commands.shell.is_some());
+        if !self.quotes_enabled || self.masked || shell {
+            return Vec::new();
+        }
+        crate::quote::ranges(&self.content)
     }
 
     /// Marks the commands in `text`, if that is still what the field holds.
@@ -773,6 +833,11 @@ impl TextInput {
         cx.notify();
     }
 
+    /// The text selected in the field, or the cursor as an empty range.
+    pub fn selection(&self) -> Range<usize> {
+        self.selected_range.clone()
+    }
+
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.record_undo(EditKind::Other);
         self.content = self.normalize(text.into().as_ref()).into();
@@ -1042,7 +1107,12 @@ impl TextInput {
         }
         let position = layout.position_for_offset(self.cursor_offset());
         let goal_x = *self.goal_x.get_or_insert(position.x);
-        let y = position.y + layout.line_height / 2. + layout.line_height * direction;
+        let row = if direction < 0. {
+            layout.previous_row(position.y)
+        } else {
+            layout.next_row(position.y)
+        };
+        let y = row + layout.line_height / 2.;
         if y < px(0.) || y >= layout.height {
             return None;
         }
@@ -1581,6 +1651,7 @@ struct InputText {
     mentions: Vec<Range<usize>>,
     /// Native source range and the run containing its glyphs.
     skills: Vec<(Range<usize>, usize)>,
+    quotes: Vec<Range<usize>>,
 }
 
 struct SkillLabel {
@@ -1593,6 +1664,7 @@ struct PrepaintState {
     layout: Option<TextLayout>,
     cursor: Option<PaintQuad>,
     selections: Vec<PaintQuad>,
+    quotes: Vec<PaintQuad>,
     /// Chip backgrounds and their hover areas.
     chips: Vec<(PaintQuad, usize)>,
     mention_pills: Vec<PaintQuad>,
@@ -1633,6 +1705,30 @@ fn line_number(digits: usize, number: usize, color: Hsla, window: &Window) -> Op
 impl TextElement {
     /// The text to shape (content or placeholder) and its style runs.
     fn text_and_runs(&self, window: &Window, cx: &App) -> InputText {
+        let mut shaped = self.decorated_runs(window, cx);
+        let quotes = self.input.read(cx).quote_ranges();
+        if !quotes.is_empty() {
+            let colors = &cx.theme().colors;
+            let base = window.text_style().color;
+            let spans = crate::quote::styled_spans(&shaped.text, &quotes);
+            let (runs, moved) = restyle(shaped.runs, &spans, |run, marker| {
+                run.font.style = gpui::FontStyle::Italic;
+                if marker {
+                    run.color = colors.text_accent;
+                } else if run.color == base {
+                    run.color = colors.text_muted;
+                }
+            });
+            shaped.runs = runs;
+            for (_, index) in &mut shaped.skills {
+                *index = moved[*index];
+            }
+        }
+        shaped.quotes = quotes;
+        shaped
+    }
+
+    fn decorated_runs(&self, window: &Window, cx: &App) -> InputText {
         let input = self.input.read(cx);
         let style = window.text_style();
         let (text, color) = if input.content.is_empty() {
@@ -1661,6 +1757,7 @@ impl TextElement {
                 runs,
                 mentions: Vec::new(),
                 skills: Vec::new(),
+                quotes: Vec::new(),
             };
         }
         let commands = input.commands();
@@ -1747,6 +1844,7 @@ impl TextElement {
                 runs,
                 mentions,
                 skills,
+                quotes: Vec::new(),
             };
         }
         let runs = match input.marked_range.as_ref() {
@@ -1779,6 +1877,7 @@ impl TextElement {
             runs,
             mentions,
             skills: Vec::new(),
+            quotes: Vec::new(),
         }
     }
 }
@@ -1810,7 +1909,14 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let InputText { text, runs, .. } = self.text_and_runs(window, cx);
+        let InputText {
+            text, runs, quotes, ..
+        } = self.text_and_runs(window, cx);
+        let gaps = quotes
+            .iter()
+            .map(|quote| usize::from(quote.start > 0) + usize::from(quote.end < text.len()))
+            .sum::<usize>();
+        let gaps = px(QUOTE_GAP) * gaps as f32;
         let input = self.input.read(cx);
         let wrap = input.wraps();
         let gutter = gutter_width(input, window);
@@ -1844,7 +1950,8 @@ impl Element for TextElement {
                     .iter()
                     .map(|line| line.size(line_height).height)
                     .fold(px(0.), |total, height| total + height)
-                    .max(line_height);
+                    .max(line_height)
+                    + gaps;
                 let width = if scrolls_sideways {
                     let widest = lines.iter().map(|line| line.width()).max();
                     widest.unwrap_or_default() + gutter + px(editor::PADDING)
@@ -1870,6 +1977,7 @@ impl Element for TextElement {
             mut runs,
             mentions,
             skills,
+            quotes: quoted,
         } = self.text_and_runs(window, cx);
         let input = self.input.read(cx);
         let bounds = text_bounds(input, bounds, window);
@@ -1885,12 +1993,14 @@ impl Element for TextElement {
                 layout: None,
                 cursor: None,
                 selections: Vec::new(),
+                quotes: Vec::new(),
                 chips: Vec::new(),
                 mention_pills: Vec::new(),
                 skill_labels: Vec::new(),
             };
         };
         let mut layout = TextLayout::new(lines.into_vec(), line_height);
+        layout.space_around(&quoted, px(QUOTE_GAP));
         if input.masked && !input.content.is_empty() {
             layout = layout.with_mask(input.content.clone());
         }
@@ -1934,7 +2044,7 @@ impl Element for TextElement {
                         color,
                     ));
                 }
-                row_top += line_height;
+                row_top = layout.next_row(row_top);
             }
         }
 
@@ -1972,6 +2082,30 @@ impl Element for TextElement {
             }
         }
 
+        let mut quotes = Vec::new();
+        for range in quoted {
+            let first = layout.line_for_offset(range.start);
+            let last = layout.line_for_offset(range.end);
+            let top = layout.line_tops[first];
+            let bottom = layout.line_bottom(last);
+            if bottom < shown.start || top > shown.end {
+                continue;
+            }
+            // Reaches into the field's padding, so the bar clears the text and the caret.
+            let block = Bounds::from_corners(
+                bounds.origin + point(px(-8.), top),
+                bounds.origin + point(bounds.size.width + px(4.), bottom),
+            );
+            quotes.push(fill(block, colors.text_accent.opacity(0.08)).corner_radii(px(3.)));
+            quotes.push(
+                fill(
+                    Bounds::new(block.origin, size(px(2.), block.size.height)),
+                    colors.text_accent.opacity(0.7),
+                )
+                .corner_radii(px(1.)),
+            );
+        }
+
         // Pills only paint around the native text; they never take up layout space.
         let mut chips = Vec::new();
         let mut mention_pills = Vec::new();
@@ -2002,7 +2136,7 @@ impl Element for TextElement {
                                 gpui::BorderStyle::Solid,
                             ));
                         }
-                        row_top += line_height;
+                        row_top = layout.next_row(row_top);
                     }
                 };
             let input_chips = input.chips();
@@ -2085,6 +2219,7 @@ impl Element for TextElement {
             layout: Some(layout),
             cursor,
             selections,
+            quotes,
             chips,
             mention_pills,
             skill_labels,
@@ -2118,6 +2253,9 @@ impl Element for TextElement {
             .iter()
             .map(|(quad, index)| (quad.bounds, *index))
             .collect();
+        for quote in prepaint.quotes.drain(..) {
+            window.paint_quad(quote);
+        }
         for (chip, _) in prepaint.chips.drain(..) {
             window.paint_quad(chip);
         }
@@ -2205,6 +2343,45 @@ impl Element for TextElement {
             input.chip_bounds = chip_bounds;
         });
     }
+}
+
+/// Splits `runs` at the edges of the sorted `spans` and restyles what lies
+/// inside them. Also returns where each original run now starts.
+fn restyle(
+    runs: Vec<TextRun>,
+    spans: &[(Range<usize>, bool)],
+    style: impl Fn(&mut TextRun, bool),
+) -> (Vec<TextRun>, Vec<usize>) {
+    let mut out = Vec::with_capacity(runs.len() + spans.len() * 2);
+    let mut moved = Vec::with_capacity(runs.len());
+    let mut spans = spans.iter().peekable();
+    let mut start = 0;
+    for run in runs {
+        moved.push(out.len());
+        let end = start + run.len;
+        let mut at = start;
+        while at < end {
+            while spans.peek().is_some_and(|(span, _)| span.end <= at) {
+                spans.next();
+            }
+            let (stop, inside) = match spans.peek() {
+                Some((span, kind)) if span.start <= at => (span.end.min(end), Some(*kind)),
+                Some((span, _)) => (span.start.min(end), None),
+                None => (end, None),
+            };
+            let mut piece = TextRun {
+                len: stop - at,
+                ..run.clone()
+            };
+            if let Some(kind) = inside {
+                style(&mut piece, kind);
+            }
+            out.push(piece);
+            at = stop;
+        }
+        start = end;
+    }
+    (out, moved)
 }
 
 /// The part of the field right of the line numbers.
@@ -2496,6 +2673,34 @@ mod tests {
     use super::*;
 
     const TEXT: &str = "fix the größe bug,  now\nsecond line";
+
+    #[test]
+    fn restyling_splits_runs_and_keeps_track_of_them() {
+        let run = |len| TextRun {
+            len,
+            font: gpui::font("Arial"),
+            color: Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let (runs, moved) = restyle(
+            vec![run(4), run(4)],
+            &[(2..3, true), (3..6, false)],
+            |run, _| {
+                run.font.style = gpui::FontStyle::Italic;
+            },
+        );
+        let shape: Vec<_> = runs
+            .iter()
+            .map(|run| (run.len, run.font.style == gpui::FontStyle::Italic))
+            .collect();
+        assert_eq!(
+            shape,
+            [(2, false), (1, true), (1, true), (2, true), (2, false)]
+        );
+        assert_eq!(moved, [0, 3]);
+    }
 
     /// With a limit that ignores the scale, a single-line field cuts its
     /// text from about 1.5 and the composer shows half its lines at 2.
