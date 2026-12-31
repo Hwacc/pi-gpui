@@ -1625,15 +1625,23 @@ impl FileView {
         });
     }
 
-    /// The rows were cut for another width: stay on the same line, and the
-    /// find matches and change marks are made again for the new rows.
+    /// The rows were cut for another width: keep the row at the top in place,
+    /// and the find matches and change marks are made again for the new rows.
     fn resplit(&mut self, text_rows: TextRows, cx: &mut Context<Self>) {
-        let line = self.first_shown_line();
+        let top = self.list.logical_scroll_top();
+        let item_ix = resplit_top_row(
+            &self.text,
+            &self.text_rows.rows,
+            &self.text_rows.line_numbers,
+            &text_rows.rows,
+            &text_rows.line_numbers,
+            top.item_ix,
+        );
         self.text_rows = text_rows;
         self.list.reset(self.text_rows.rows.len());
         self.list.scroll_to(ListOffset {
-            item_ix: first_row_to_show(&self.text_rows, line),
-            offset_in_item: px(0.),
+            item_ix,
+            offset_in_item: top.offset_in_item,
         });
         self.selection
             .update(cx, |selection, cx| selection.clear(cx));
@@ -2461,6 +2469,47 @@ fn row_ranges(text: &str, width: RowWidth) -> (Vec<Range<usize>>, Vec<Option<u32
     (rows, line_numbers)
 }
 
+/// Top row after cutting the rows for another width: the new row that holds
+/// the byte the old top row started at, even when that was a continuation row.
+fn resplit_top_row(
+    text: &str,
+    old_rows: &[SharedString],
+    old_numbers: &[Option<u32>],
+    new_rows: &[SharedString],
+    new_numbers: &[Option<u32>],
+    top_item_ix: usize,
+) -> usize {
+    let old_starts = row_starts(text, old_rows, old_numbers);
+    let target = old_starts
+        .get(top_item_ix.min(old_starts.len().saturating_sub(1)))
+        .copied()
+        .unwrap_or(0);
+    row_starts(text, new_rows, new_numbers)
+        .partition_point(|&start| start <= target)
+        .saturating_sub(1)
+}
+
+/// Byte offset in `text` of the start of each row: rows leave out the line
+/// endings, which sit between one line's last piece and the next line.
+fn row_starts(text: &str, rows: &[SharedString], line_numbers: &[Option<u32>]) -> Vec<usize> {
+    let bytes = text.as_bytes();
+    let mut starts = Vec::with_capacity(rows.len());
+    let mut pos = 0;
+    for (index, row) in rows.iter().enumerate() {
+        starts.push(pos);
+        pos += row.len();
+        if line_numbers.get(index + 1).copied().flatten().is_some() {
+            if bytes.get(pos) == Some(&b'\r') {
+                pos += 1;
+            }
+            if bytes.get(pos) == Some(&b'\n') {
+                pos += 1;
+            }
+        }
+    }
+    starts
+}
+
 /// The end of the first piece of `line` that fits `columns` cells, after the
 /// last space that fits when there is one. At least one character.
 fn wrapped_piece(line: &str, columns: usize) -> usize {
@@ -3280,6 +3329,76 @@ mod tests {
         assert_eq!(scroll.scroll_top(), px(998_060.));
         scroll.wheel(px(10_000_000.));
         assert_eq!(scroll.scroll_top(), px(0.));
+    }
+
+    #[test]
+    fn row_starts_match_the_byte_ranges_of_every_width() {
+        let text = "abcdef\r\nxy\n\n日本語テキスト\nlast line without newline";
+        for width in [
+            RowWidth::Unwrapped,
+            RowWidth::Wrapped(1),
+            RowWidth::Wrapped(4),
+            RowWidth::Wrapped(7),
+            RowWidth::Wrapped(30),
+        ] {
+            let (ranges, numbers) = row_ranges(text, width);
+            let rows: Vec<SharedString> = ranges.iter().map(|r| text[r.clone()].into()).collect();
+            assert_eq!(
+                row_starts(text, &rows, &numbers),
+                ranges.iter().map(|r| r.start).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn resplit_keeps_a_continuation_row_or_line_at_the_top() {
+        let text = format!(
+            "intro line\n{}\r\n\n{}",
+            "abcdefghij ".repeat(20),
+            "tail".repeat(30)
+        );
+        let numbers_of = |numbers: &[Option<u32>], ix: usize| {
+            numbers[..=ix]
+                .iter()
+                .rev()
+                .flatten()
+                .next()
+                .copied()
+                .unwrap_or(1)
+        };
+        for (from, to) in [
+            (RowWidth::Wrapped(40), RowWidth::Wrapped(13)),
+            (RowWidth::Wrapped(13), RowWidth::Wrapped(40)),
+            (RowWidth::Wrapped(30), RowWidth::Unwrapped),
+        ] {
+            let (old_ranges, old_numbers) = row_ranges(&text, from);
+            let (new_ranges, new_numbers) = row_ranges(&text, to);
+            let old_rows: Vec<SharedString> = old_ranges
+                .iter()
+                .map(|r| SharedString::from(text[r.clone()].to_string()))
+                .collect();
+            let new_rows: Vec<SharedString> = new_ranges
+                .iter()
+                .map(|r| SharedString::from(text[r.clone()].to_string()))
+                .collect();
+            let old_starts = row_starts(&text, &old_rows, &old_numbers);
+            for (top, &target) in old_starts.iter().enumerate() {
+                let item_ix =
+                    resplit_top_row(&text, &old_rows, &old_numbers, &new_rows, &new_numbers, top);
+                assert!(
+                    new_ranges[item_ix].start <= target
+                        && (target < new_ranges[item_ix].end
+                            || (new_ranges[item_ix].is_empty()
+                                && target == new_ranges[item_ix].start)),
+                    "top {top} width {from:?}->{to:?} landed at {item_ix}"
+                );
+                assert_eq!(
+                    numbers_of(&new_numbers, item_ix),
+                    numbers_of(&old_numbers, top),
+                    "top {top} width {from:?}->{to:?} changed logical line"
+                );
+            }
+        }
     }
 
     #[test]
