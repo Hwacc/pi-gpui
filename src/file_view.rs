@@ -2,17 +2,20 @@
 //! syntax highlighting in a virtualized list, or as Markdown or an image.
 //! SVG files also preview as an image, rendered from their source.
 
+use std::cell::{Cell, RefCell};
 use std::io::Cursor;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime};
 
 use futures::lock::Mutex;
 use gpui::{
-    AnyElement, App, Asset as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    Hsla, KeyBinding, ListAlignment, ListOffset, ListState, MouseButton, Pixels, ScrollHandle,
-    SharedString, Subscription, Task, TextRun, Window, actions, div, list, point, px,
+    AnyElement, App, Asset as _, Bounds, Context, DispatchPhase, Entity, EventEmitter, FocusHandle,
+    Focusable, HitboxBehavior, Hsla, KeyBinding, ListAlignment, ListOffset, ListState, MouseButton,
+    Pixels, ScrollHandle, ScrollWheelEvent, SharedString, Subscription, Task, TextRun, Window,
+    actions, canvas, div, list, point, px,
 };
 
 use crate::chat::{CloseFind, FindInSession, FindNext, FindPrevious, Submit};
@@ -23,7 +26,7 @@ use crate::place;
 use crate::selectable::{SelectableText, SpanStyle, TextSelection, find_matches};
 use crate::text_input::{self, TextInput};
 use crate::ui::prelude::*;
-use crate::ui::{AnimationTicker, SyntaxColors};
+use crate::ui::{AnimationTicker, ScrollSource, SyntaxColors};
 
 mod edit;
 
@@ -57,6 +60,10 @@ const MAX_ROW_BYTES: usize = 2_000;
 const WATCH_INTERVAL: Duration = Duration::from_secs(2);
 /// Left and right padding of a text row.
 const ROW_PADDING: f32 = 14.;
+/// Padding above and below the rows of the text view.
+const TEXT_PADDING: f32 = 8.;
+/// Rows this far above and below the view are measured with it.
+const TEXT_OVERDRAW: f32 = 400.;
 /// Space between the line numbers and the text.
 const GUTTER_GAP: f32 = 10.;
 /// The strip at the left edge of a line that changed since HEAD.
@@ -143,6 +150,8 @@ struct TextRows {
     /// width of the text when lines do not wrap.
     widest_row: usize,
     widest_cells: usize,
+    /// How many monospace cells each row takes, to tell how high it wraps.
+    cells: Arc<Vec<u32>>,
 }
 
 impl TextRows {
@@ -151,12 +160,15 @@ impl TextRows {
     fn new(text: &str, language: Option<&str>, colors: &SyntaxColors) -> Self {
         let (ranges, line_numbers) = row_ranges(text);
         let line_count = line_numbers.iter().flatten().count();
-        let (widest_row, widest_cells) = ranges
+        let cells: Vec<u32> = ranges
             .iter()
-            .map(|range| display_cells(&text[range.clone()]))
+            .map(|range| display_cells(&text[range.clone()]) as u32)
+            .collect();
+        let (widest_row, widest_cells) = cells
+            .iter()
             .enumerate()
             .max_by_key(|&(_, cells)| cells)
-            .unwrap_or((0, 0));
+            .map_or((0, 0), |(row, cells)| (row, *cells as usize));
         let spans = match crate::highlight::highlight_uncached(text, language, colors) {
             Some(highlights) => row_spans(&ranges, &highlights)
                 .into_iter()
@@ -187,8 +199,172 @@ impl TextRows {
             widest_cells,
             line_numbers: Arc::new(line_numbers),
             line_count,
+            cells: Arc::new(cells),
         }
     }
+}
+
+/// The scrollbar of the text view and big steps of its wheel.
+///
+/// The list measures a row when it comes near the view and counts the others
+/// as zero tall. By its pixels the thumb would shrink while one scrolls, a
+/// drag would stop at the end of what was measured, and a big step would land
+/// anywhere. All rows of a text are known from the start, so here a row is as
+/// high as its characters say. A line that breaks between words can be a bit
+/// higher: that moves the thumb a little, never the text.
+#[derive(Clone)]
+struct TextScroll {
+    list: ListState,
+    line_height: Pixels,
+    /// Of every row, see `TextRows::cells`.
+    cells: Arc<Vec<u32>>,
+    /// The width of a cell and of what is beside the text, when lines wrap.
+    wrap: Option<(Pixels, Pixels)>,
+    state: Rc<TextScrollState>,
+}
+
+#[derive(Default)]
+struct TextScrollState {
+    tops: RefCell<Option<RowTops>>,
+    /// How far the view moved since it was drawn.
+    moved: Cell<f32>,
+}
+
+/// The line each row starts at when the text wraps at `columns`, and after
+/// the last one the number of lines.
+#[derive(Clone)]
+struct RowTops {
+    columns: usize,
+    cells: Arc<Vec<u32>>,
+    lines: Rc<Vec<u32>>,
+}
+
+impl RowTops {
+    fn new(cells: Arc<Vec<u32>>, columns: usize) -> Self {
+        let mut lines = Vec::with_capacity(cells.len() + 1);
+        let mut line = 0;
+        for cells in cells.iter() {
+            lines.push(line);
+            line += (*cells as usize).div_ceil(columns).max(1) as u32;
+        }
+        lines.push(line);
+        Self {
+            columns,
+            cells,
+            lines: Rc::new(lines),
+        }
+    }
+}
+
+impl TextScroll {
+    fn tops(&self) -> Rc<Vec<u32>> {
+        let width = self.list.viewport_bounds().size.width;
+        let columns = match self.wrap {
+            Some((cell, beside)) if cell > px(0.) && width > beside => {
+                (((width - beside) / cell) as usize).max(1)
+            }
+            _ => usize::MAX,
+        };
+        let mut tops = self.state.tops.borrow_mut();
+        let known = tops
+            .take()
+            .filter(|tops| tops.columns == columns && Arc::ptr_eq(&tops.cells, &self.cells))
+            .unwrap_or_else(|| RowTops::new(self.cells.clone(), columns));
+        tops.insert(known).lines.clone()
+    }
+
+    fn end_is_in_view(&self) -> bool {
+        let view = self.list.viewport_bounds();
+        self.cells
+            .len()
+            .checked_sub(1)
+            .and_then(|last| self.list.bounds_for_item(last))
+            .is_some_and(|last| last.bottom() <= view.bottom() - px(TEXT_PADDING) + px(0.5))
+    }
+
+    /// A step the list can take itself: it measured every row on the way. The
+    /// other ones are taken here.
+    fn wheel(&self, delta: Pixels) -> bool {
+        if self.cells.is_empty() || self.overflow() <= px(0.) {
+            return false;
+        }
+        let moved = self.state.moved.get() + f32::from(delta).abs();
+        self.state.moved.set(moved);
+        if moved < TEXT_OVERDRAW / 2. {
+            return false;
+        }
+        self.set_scroll_top(self.scroll_top() - delta);
+        true
+    }
+}
+
+impl ScrollSource for TextScroll {
+    fn overflow(&self) -> Pixels {
+        let lines = self.tops().last().copied().unwrap_or(0);
+        let view = self.list.viewport_bounds().size.height;
+        (self.line_height * lines as f32 + px(2. * TEXT_PADDING) - view).max(px(0.))
+    }
+
+    fn scroll_top(&self) -> Pixels {
+        let overflow = self.overflow();
+        let top = self.list.logical_scroll_top();
+        if top.item_ix >= self.cells.len() || self.end_is_in_view() {
+            return overflow;
+        }
+        let line = self.tops()[top.item_ix];
+        (self.line_height * line as f32 + top.offset_in_item).min(overflow)
+    }
+
+    fn set_scroll_top(&self, top: Pixels) {
+        self.state.moved.set(f32::INFINITY);
+        let tops = self.tops();
+        let rows = self.cells.len();
+        // The end is where the last row is, however high the rows turn out.
+        if rows == 0 || top >= self.overflow() {
+            self.list.scroll_to(ListOffset {
+                item_ix: rows,
+                offset_in_item: px(0.),
+            });
+            return;
+        }
+        let top = top.max(px(0.));
+        let line = (top / self.line_height) as u32;
+        let row = tops[..rows].partition_point(|start| *start <= line) - 1;
+        self.list.scroll_to(ListOffset {
+            item_ix: row,
+            offset_in_item: top - self.line_height * tops[row] as f32,
+        });
+    }
+}
+
+/// Lies over the text and takes the wheel before the list does, when
+/// [`TextScroll::wheel`] has to.
+fn wheel_over(scroll: TextScroll) -> impl IntoElement {
+    canvas(
+        {
+            let state = scroll.state.clone();
+            move |bounds, window, _| {
+                state.moved.set(0.);
+                window.insert_hitbox(bounds, HitboxBehavior::Normal)
+            }
+        },
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
+                    return;
+                }
+                let delta = event.delta.pixel_delta(scroll.line_height);
+                // Sideways is for the lines that do not wrap.
+                if delta.x.abs() > delta.y.abs() || !scroll.wheel(delta.y) {
+                    return;
+                }
+                cx.stop_propagation();
+                window.refresh();
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// The line endings a text uses: LF, CRLF, or both.
@@ -389,6 +565,7 @@ pub struct FileView {
     text_rows: TextRows,
     stats: Option<TextStats>,
     list: ListState,
+    text_scroll: Rc<TextScrollState>,
     selection: Entity<TextSelection>,
     find: Option<FileFind>,
     /// The change marks since HEAD; only set in the text view of the source.
@@ -461,7 +638,8 @@ impl FileView {
             text: SharedString::default(),
             text_rows: TextRows::default(),
             stats: None,
-            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            list: ListState::new(0, ListAlignment::Top, px(TEXT_OVERDRAW)),
+            text_scroll: Rc::default(),
             selection,
             find: None,
             changes: None,
@@ -888,6 +1066,7 @@ impl FileView {
             .filter(|row| !row.is_empty())
             .map_or(px(0.), shape);
         let widths = TextWidths {
+            cell,
             gutter: cell * gutter_digits(self.text_rows.line_count),
             // The cell count catches rows that are wider than the one measured.
             text: widest_row.max(cell * self.text_rows.widest_cells),
@@ -1587,14 +1766,22 @@ impl FileView {
                     }),
                 )
                 .size_full()
-                .py(px(8.));
+                .py(px(TEXT_PADDING));
+                let scroll = TextScroll {
+                    list: self.list.clone(),
+                    line_height,
+                    cells: self.text_rows.cells.clone(),
+                    wrap: wrap.then_some((widths.cell, gutter_width + px(ROW_PADDING))),
+                    state: self.text_scroll.clone(),
+                };
                 if wrap {
                     div()
                         .relative()
                         .flex_1()
                         .min_h(px(0.))
                         .child(lines)
-                        .child(Scrollbar::new("file-view-scrollbar", self.list.clone()))
+                        .child(wheel_over(scroll.clone()))
+                        .child(Scrollbar::new("file-view-scrollbar", scroll))
                         .children(self.render_find_bar(cx))
                         .into_any_element()
                 } else {
@@ -1613,7 +1800,8 @@ impl FileView {
                         .flex_1()
                         .min_h(px(0.))
                         .child(scroller)
-                        .child(Scrollbar::new("file-view-scrollbar", self.list.clone()))
+                        .child(wheel_over(scroll.clone()))
+                        .child(Scrollbar::new("file-view-scrollbar", scroll))
                         .children(self.render_find_bar(cx))
                         .into_any_element()
                 }
@@ -2190,6 +2378,8 @@ struct TextWidthsKey {
 /// Widths of the text view in the buffer font.
 #[derive(Clone, Copy, Default)]
 struct TextWidths {
+    /// One cell of the buffer font.
+    cell: Pixels,
     /// The line numbers, without the padding around them.
     gutter: Pixels,
     /// The widest row when lines do not wrap.
@@ -2888,6 +3078,60 @@ mod tests {
         assert_eq!(first_row_to_show(&long, 3), 1);
         let wrapped = rows(&format!("a\n{}\nb\n", "x".repeat(400)));
         assert_eq!(first_row_to_show(&wrapped, 3), 2);
+    }
+
+    fn text_scroll(cells: Vec<u32>) -> TextScroll {
+        TextScroll {
+            list: ListState::new(cells.len(), ListAlignment::Top, px(TEXT_OVERDRAW)),
+            line_height: px(20.),
+            cells: Arc::new(cells),
+            wrap: None,
+            state: Rc::default(),
+        }
+    }
+
+    #[test]
+    fn the_text_scrollbar_moves_by_rows() {
+        let scroll = text_scroll(vec![10; 5_000]);
+        // A pixel lands on the row it falls in, and partway down that row.
+        scroll.set_scroll_top(px(2_010.));
+        let top = scroll.list.logical_scroll_top();
+        assert_eq!((top.item_ix, top.offset_in_item), (100, px(10.)));
+        assert_eq!(scroll.scroll_top(), px(2_010.));
+        // A drag past the end stops there, at the last row, and comes back.
+        scroll.set_scroll_top(px(1_000_000.));
+        assert_eq!(scroll.list.logical_scroll_top().item_ix, 5_000);
+        assert_eq!(scroll.scroll_top(), scroll.overflow());
+        scroll.set_scroll_top(px(-5.));
+        assert_eq!(scroll.scroll_top(), px(0.));
+    }
+
+    #[test]
+    fn wrapped_rows_count_for_the_scrollbar() {
+        let cells = Arc::new(vec![5, 25, 0, 10]);
+        // One line, three, an empty one, one that just fits.
+        assert_eq!(*RowTops::new(cells.clone(), 10).lines, [0, 1, 4, 5, 6]);
+        assert_eq!(*RowTops::new(cells, usize::MAX).lines, [0, 1, 2, 3, 4]);
+        assert_eq!(*RowTops::new(Arc::default(), 10).lines, [0]);
+        let rows = TextRows::new("ab\n\n日本語\n", None, &SyntaxColors::github_dark());
+        assert_eq!(*rows.cells, [2, 0, 6]);
+    }
+
+    #[test]
+    fn the_wheel_leaves_small_steps_to_the_list() {
+        let scroll = text_scroll(vec![10; 5_000]);
+        assert!(!scroll.wheel(px(-60.)));
+        assert!(!scroll.wheel(px(-60.)));
+        // Too much for one frame: the list did not measure rows that far.
+        assert!(scroll.wheel(px(-100.)));
+        assert_eq!(scroll.scroll_top(), px(100.));
+        scroll.state.moved.set(0.);
+        // After a jump nothing around the view is measured.
+        scroll.set_scroll_top(px(50_000.));
+        assert!(scroll.wheel(px(60.)));
+        assert_eq!(scroll.scroll_top(), px(49_940.));
+        // A text that fits has nowhere to go.
+        assert!(!text_scroll(Vec::new()).wheel(px(500.)));
     }
 
     #[test]
