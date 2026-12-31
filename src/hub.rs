@@ -3501,66 +3501,42 @@ impl HubView {
     }
 
     fn render_panel_menu(&self, menu: &PanelMenu, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
         let kind = menu.kind;
         let target = self.docks.side_of(kind).other();
-        let item = |id: &'static str, icon: IconName, label: String| {
-            h_flex()
-                .id(id)
-                .h(ui_px(28., cx))
-                .px(px(8.))
-                .gap(px(8.))
-                .rounded(px(5.))
-                .cursor_pointer()
-                .hover(|style| style.bg(colors.element_hover))
-                .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Default))
-                .child(Label::new(label).size(LabelSize::Small))
+        let (icon, label) = match target {
+            DockSide::Left => (IconName::PanelLeft, t!("hub-move-to-the-left")),
+            DockSide::Right => (IconName::PanelRight, t!("hub-move-to-the-right")),
         };
-        let move_item = match target {
-            DockSide::Left => item(
-                "menu-move-panel",
-                IconName::PanelLeft,
-                t!("hub-move-to-the-left"),
-            ),
-            DockSide::Right => item(
-                "menu-move-panel",
-                IconName::PanelRight,
-                t!("hub-move-to-the-right"),
-            ),
-        }
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.panel_menu = None;
-            this.move_panel(kind, target, cx);
-        }));
-        let hide = item("menu-hide-panel", IconName::Close, t!("hub-hide-panel")).on_click(
-            cx.listener(move |this, _, _, cx| {
+        PopupMenu::new("panel-menu", menu.position)
+            .width(px(180.))
+            .on_dismiss(cx.listener(|this, _, _, cx| {
                 this.panel_menu = None;
-                let side = this.docks.side_of(kind);
-                this.set_dock_open(side, false, cx);
-            }),
-        );
-        deferred(
-            anchored().position(menu.position).child(
-                v_flex()
-                    .id("panel-menu")
-                    .w(px(180.))
-                    .p(px(4.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.elevated_surface_background)
-                    .shadow_lg()
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                cx.notify();
+            }))
+            .row(
+                PopupMenuRow::new(
+                    "menu-move-panel",
+                    label,
+                    cx.listener(move |this, _, _, cx| {
                         this.panel_menu = None;
-                        cx.notify();
-                    }))
-                    .child(move_item)
-                    .child(hide),
-            ),
-        )
-        .with_priority(1)
-        .into_any_element()
+                        this.move_panel(kind, target, cx);
+                    }),
+                )
+                .icon(icon),
+            )
+            .row(
+                PopupMenuRow::new(
+                    "menu-hide-panel",
+                    t!("hub-hide-panel"),
+                    cx.listener(move |this, _, _, cx| {
+                        this.panel_menu = None;
+                        let side = this.docks.side_of(kind);
+                        this.set_dock_open(side, false, cx);
+                    }),
+                )
+                .icon(IconName::Close),
+            )
+            .into_any_element()
     }
 
     /// What the macOS menu bar holds, for platforms without one.
