@@ -1,3 +1,5 @@
+<img src="logo.png" width="112" alt="Pi GPUI">
+
 # Pi GPUI
 
 [English](../README.md) | 中文
@@ -8,9 +10,9 @@
 
 [官网](https://pi-gpui.dev) · [下载](https://github.com/bytesbay/pi-gpui/releases/latest) · [插件文档（英文）](PLUGINS.md)
 
-![Pi GPUI：多个项目里的会话同时工作，pi 给 Rust 客户端加上重试，改动显示在 Changes 面板里](demo.gif)
+![Mac 上的 Pi GPUI：pi 给 Rust 客户端加上重试，改动显示在 Changes 面板里，两个子代理检查代码，聊天旁边的终端运行测试](demo.gif)
 
-<sub>录屏中的模型回复是预先写好的，方便重复录制。应用本身、文件修改和 `cargo test` 都是真实运行的。</sub>
+<sub>录屏中的模型回复是预先写好的，方便重复录制。应用本身、文件修改和 `cargo test` 都是真实运行的，窗口周围的桌面是绘制的。</sub>
 
 ## 安装
 

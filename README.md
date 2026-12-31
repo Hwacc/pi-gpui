@@ -1,3 +1,5 @@
+<img src="docs/logo.png" width="112" alt="Pi GPUI logo: a chrome pi sign cut by a spark">
+
 # Pi GPUI
 
 A native GUI for the [pi](https://github.com/earendil-works/pi) coding agent, written in Rust with [GPUI](https://www.gpui.rs), the UI framework behind Zed. No Electron, no webview. It runs the pi you already have over RPC, with the same models, extensions, skills and sessions you use in the terminal. For macOS, Linux and Windows.
@@ -11,9 +13,9 @@ The app takes about 25 MB on disk, its window is up in about 0.4 s, and it uses 
 
 [Website](https://pi-gpui.dev) · [Download](https://github.com/bytesbay/pi-gpui/releases/latest) · [Plugins](docs/PLUGINS.md) · [中文](docs/README.zh-CN.md)
 
-![Pi GPUI: sessions working in several projects, pi adding retries to a Rust client, and the change in the Changes panel](docs/demo.gif)
+![Pi GPUI on a Mac: pi adds retries to a Rust client, the change opens in the Changes panel, two subagents check it, and a terminal runs the tests next to the chat](docs/demo.gif)
 
-<sub>Model replies in this recording are scripted so the take is repeatable. The app, the file edits and the `cargo test` run are real.</sub>
+<sub>Model replies in this recording are scripted so the take is repeatable. The app, the file edits and the `cargo test` run are real; the desktop around the window is drawn.</sub>
 
 ## Install
 
@@ -81,7 +83,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 - Copy a whole chat message: hover it and click the copy button at its top right, next to the time. Your messages are copied as text without attachments; pi's answers are copied as Markdown.
 - A tool call that points to other pi sessions (a subagent's, for example) gets a button that opens them, if their project is in the sidebar; see [session links](docs/PLUGINS.md#session-links).
 - Extension questions (`select`, `confirm`, `input`, `editor`) are asked inline in the transcript: pick with a click, digits or arrows, or type your own answer.
-- pi on a server or another computer over ssh, as a project like any other. It goes on working when you close the laptop (beta). See [docs/REMOTE.md](docs/REMOTE.md).
+- pi on a server or another computer over ssh, as a project like any other. It goes on working when you close the laptop (beta). See the [video](https://pi-gpui.dev/ssh/) and [docs/REMOTE.md](docs/REMOTE.md).
 - Plugins in any language: buttons, keybindings and status, tools for pi, and live views inside tool calls. [It runs DOOM](examples/plugins/doom). See [docs/PLUGINS.md](docs/PLUGINS.md).
 - Per-session model and thinking level, without touching pi's defaults.
 - pi setups: each project can run on a pi of its own, with its own agent folder (accounts, settings, extensions), for example one per Claude subscription. See [pi setups](#pi-setups).
