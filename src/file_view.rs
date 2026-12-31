@@ -57,6 +57,8 @@ const MAX_ROW_BYTES: usize = 2_000;
 const WATCH_INTERVAL: Duration = Duration::from_secs(2);
 /// Left and right padding of a text row.
 const ROW_PADDING: f32 = 14.;
+/// Padding above and below the rows of the text view.
+const TEXT_PADDING: f32 = 8.;
 /// Space between the line numbers and the text.
 const GUTTER_GAP: f32 = 10.;
 /// The strip at the left edge of a line that changed since HEAD.
@@ -203,33 +205,41 @@ struct TextScroll {
     row_height: Pixels,
 }
 
+/// How far a view of `rows` rows of `row_height` scrolls, in a content area
+/// `viewport` tall: the rows past the ones it shows.
+fn scroll_range(rows: usize, viewport: Pixels, row_height: Pixels) -> Pixels {
+    (row_height * rows as f32 - viewport).max(px(0.))
+}
+
 impl TextScroll {
-    fn visible_rows(&self) -> usize {
-        let height = self.list.viewport_bounds().size.height;
-        ((height / self.row_height).ceil() as usize).max(1)
+    /// The height the rows get: the list without its vertical padding.
+    fn content_height(&self) -> Pixels {
+        (self.list.viewport_bounds().size.height - px(2. * TEXT_PADDING)).max(px(0.))
     }
 
-    /// The last row that can sit at the top of the view.
-    fn last_top_row(&self) -> usize {
-        self.rows.saturating_sub(self.visible_rows())
+    fn range(&self) -> Pixels {
+        scroll_range(self.rows, self.content_height(), self.row_height)
     }
 }
 
 impl ScrollSource for TextScroll {
     fn overflow(&self) -> Pixels {
-        self.row_height * self.last_top_row() as f32
+        self.range()
     }
 
     fn scroll_top(&self) -> Pixels {
         let top = self.list.logical_scroll_top();
-        self.row_height * top.item_ix.min(self.last_top_row()) as f32 + top.offset_in_item
+        (self.row_height * top.item_ix as f32 + top.offset_in_item).min(self.range())
     }
 
     fn set_scroll_top(&self, top: Pixels) {
-        let row = (top / self.row_height).round().max(0.) as usize;
+        // At the end of the list the first row can sit partway off the top,
+        // so the last row is shown whole.
+        let top = top.max(px(0.)).min(self.range());
+        let row = (top / self.row_height) as usize;
         self.list.scroll_to(ListOffset {
-            item_ix: row.min(self.last_top_row()),
-            offset_in_item: px(0.),
+            item_ix: row,
+            offset_in_item: top - self.row_height * row as f32,
         });
     }
 }
@@ -1630,7 +1640,7 @@ impl FileView {
                     }),
                 )
                 .size_full()
-                .py(px(8.));
+                .py(px(TEXT_PADDING));
                 let scrollbar = Scrollbar::new(
                     "file-view-scrollbar",
                     TextScroll {
@@ -2949,16 +2959,23 @@ mod tests {
             rows: 5_000,
             row_height: px(20.),
         };
-        // Before the list is laid out the view holds one row, so any row can
-        // be the top one.
-        assert_eq!(scroll.overflow(), px(20. * 4_999.));
-        scroll.set_scroll_top(px(2_000.));
+        // A pixel lands on the row it falls in, and partway down that row.
+        scroll.set_scroll_top(px(2_010.));
         assert_eq!(list.logical_scroll_top().item_ix, 100);
-        assert_eq!(scroll.scroll_top(), px(2_000.));
-        // A drag past the end stops at the last row, not past the text.
+        assert_eq!(list.logical_scroll_top().offset_in_item, px(10.));
+        assert_eq!(scroll.scroll_top(), px(2_010.));
+        // A drag past the end stops there, not past the text.
         scroll.set_scroll_top(px(1_000_000.));
-        assert_eq!(list.logical_scroll_top().item_ix, 4_999);
         assert_eq!(scroll.scroll_top(), scroll.overflow());
+    }
+
+    #[test]
+    fn the_text_scrollbar_reaches_the_last_row() {
+        // 100 rows of 20 px in 784 px of rows (800 less the padding): 39.2
+        // rows fit, so the last page starts 1216 px down, 16 px into its
+        // first row, and the last row is on screen whole.
+        assert_eq!(scroll_range(100, px(784.), px(20.)), px(1_216.));
+        assert_eq!(scroll_range(39, px(784.), px(20.)), px(0.));
     }
 
     #[test]
