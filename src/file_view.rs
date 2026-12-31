@@ -55,6 +55,9 @@ const SVG_SCALE: f32 = 2.;
 const MAX_ROW_BYTES: usize = 2_000;
 /// How often the file of the tab on screen is looked for changes on disk.
 const WATCH_INTERVAL: Duration = Duration::from_secs(2);
+/// A window dragged to another width changes it every frame: the rows are cut
+/// once it rests.
+const REFIT_DELAY: Duration = Duration::from_millis(80);
 /// Left and right padding of a text row.
 const ROW_PADDING: f32 = 14.;
 /// Padding above and below the rows of the text view.
@@ -131,6 +134,17 @@ enum Preview {
     ImageFailed(String),
 }
 
+/// How wide a row of the text view may be.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum RowWidth {
+    /// Lines do not wrap: a row is a whole line, cut at `MAX_ROW_BYTES`.
+    #[default]
+    Unwrapped,
+    /// Lines wrap, and a row holds at most this many cells of the buffer
+    /// font, so every row is one line high.
+    Wrapped(usize),
+}
+
 /// Text split into the rows of the list, with the syntax colors of each row
 /// and the logical line the row starts.
 #[derive(Default)]
@@ -138,20 +152,42 @@ struct TextRows {
     rows: Vec<SharedString>,
     spans: Vec<Vec<(Range<usize>, SpanStyle)>>,
     /// The 1-based logical line of the row, `None` on a continuation row of a
-    /// line split for being longer than `MAX_ROW_BYTES`.
+    /// line split into pieces.
     line_numbers: Arc<Vec<Option<u32>>>,
     line_count: usize,
     /// The row with the most monospace cells and its cell count, for the
     /// width of the text when lines do not wrap.
     widest_row: usize,
     widest_cells: usize,
+    /// The text and its colors, kept to cut the rows again for another width.
+    text: SharedString,
+    highlight: Arc<Vec<(Range<usize>, Hsla)>>,
+    /// The width the rows were cut to.
+    width: RowWidth,
 }
 
 impl TextRows {
     /// Splits and highlights `text`; slow for large files, so it runs in the
     /// background.
     fn new(text: &str, language: Option<&str>, colors: &SyntaxColors) -> Self {
-        let (ranges, line_numbers) = row_ranges(text);
+        Self::at(text, language, colors, RowWidth::Unwrapped)
+    }
+
+    /// Like [`Self::new`], with the rows cut for `width`.
+    fn at(text: &str, language: Option<&str>, colors: &SyntaxColors, width: RowWidth) -> Self {
+        let highlight =
+            crate::highlight::highlight_uncached(text, language, colors).unwrap_or_default();
+        Self::from_highlight(SharedString::from(text.to_string()), Arc::new(highlight), width)
+    }
+
+    /// The same text in rows of another width, from the text and its colors
+    /// of the rows it was made from.
+    fn from_highlight(
+        text: SharedString,
+        highlight: Arc<Vec<(Range<usize>, Hsla)>>,
+        width: RowWidth,
+    ) -> Self {
+        let (ranges, line_numbers) = row_ranges(&text, width);
         let line_count = line_numbers.iter().flatten().count();
         let (widest_row, widest_cells) = ranges
             .iter()
@@ -159,25 +195,22 @@ impl TextRows {
             .enumerate()
             .max_by_key(|&(_, cells)| cells)
             .unwrap_or((0, 0));
-        let spans = match crate::highlight::highlight_uncached(text, language, colors) {
-            Some(highlights) => row_spans(&ranges, &highlights)
-                .into_iter()
-                .map(|row| {
-                    row.into_iter()
-                        .map(|(range, color)| {
-                            (
-                                range,
-                                SpanStyle {
-                                    color: Some(color),
-                                    ..SpanStyle::default()
-                                },
-                            )
-                        })
-                        .collect()
-                })
-                .collect(),
-            None => vec![Vec::new(); ranges.len()],
-        };
+        let spans = row_spans(&ranges, &highlight)
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .map(|(range, color)| {
+                        (
+                            range,
+                            SpanStyle {
+                                color: Some(color),
+                                ..SpanStyle::default()
+                            },
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
         let rows = ranges
             .into_iter()
             .map(|range| SharedString::from(text[range].to_string()))
@@ -189,6 +222,9 @@ impl TextRows {
             widest_cells,
             line_numbers: Arc::new(line_numbers),
             line_count,
+            text,
+            highlight,
+            width,
         }
     }
 }
@@ -469,12 +505,17 @@ pub struct FileView {
     h_scroll: ScrollHandle,
     /// Widths measured in the buffer font, kept until the text or the font changes.
     text_widths: Option<(TextWidthsKey, TextWidths)>,
+    /// The width the rows are being cut to in the background, while that runs.
+    refit: Option<RowWidth>,
+    /// A frame was asked for to learn the width of the view.
+    asked_width: bool,
     markdown_nodes: Vec<markdown::Node>,
     /// The Markdown preview: one row per top-level block.
     markdown_list: ListState,
     animation: AnimationTicker,
     _load: Task<()>,
     _highlight: Task<()>,
+    _refit: Task<()>,
     _svg: Task<()>,
     _markdown: Task<()>,
     _changes: Task<()>,
@@ -531,11 +572,14 @@ impl FileView {
             wrap: true,
             h_scroll: ScrollHandle::new(),
             text_widths: None,
+            refit: None,
+            asked_width: false,
             markdown_nodes: Vec::new(),
             markdown_list: ListState::new(0, ListAlignment::Top, px(400.)),
             animation: AnimationTicker::default(),
             _load: Task::ready(()),
             _highlight: Task::ready(()),
+            _refit: Task::ready(()),
             _svg: Task::ready(()),
             _markdown: Task::ready(()),
             _changes: Task::ready(()),
@@ -558,11 +602,12 @@ impl FileView {
         }
         let path = self.path.clone();
         let colors = cx.theme().colors.syntax;
+        let rows_width = self.text_rows.width;
         let load = cx.background_spawn(async move {
             let (stamp, preview) = read_with_stamp(&path);
             let (text_rows, stats) = match &preview {
                 Preview::Text(text, _) => (
-                    TextRows::new(text, language(&path), &colors),
+                    TextRows::at(text, language(&path), &colors, rows_width),
                     Some(TextStats::new(text)),
                 ),
                 _ => (TextRows::default(), None),
@@ -733,6 +778,9 @@ impl FileView {
                 offset_in_item: px(0.),
             };
         }
+        self.refit = None;
+        self._refit = Task::ready(());
+        self.asked_width = false;
         let previous_image = match &self.state {
             State::Image { frame, .. } => Some(frame.clone()),
             _ => None,
@@ -941,6 +989,7 @@ impl FileView {
             .filter(|row| !row.is_empty())
             .map_or(px(0.), shape);
         let widths = TextWidths {
+            cell,
             gutter: cell * gutter_digits(self.text_rows.line_count),
             // The cell count catches rows that are wider than the one measured.
             text: widest_row.max(cell * self.text_rows.widest_cells),
@@ -997,11 +1046,12 @@ impl FileView {
         let text = self.text.clone();
         let path = self.path.clone();
         let colors = cx.theme().colors.syntax;
+        let rows_width = self.text_rows.width;
         self._highlight = cx.spawn(async move |this, cx| {
             let text_rows = cx
-                .background_spawn(
-                    async move { TextRows::new(text.as_ref(), language(&path), &colors) },
-                )
+                .background_spawn(async move {
+                    TextRows::at(text.as_ref(), language(&path), &colors, rows_width)
+                })
                 .await;
             this.update(cx, |this, cx| {
                 // A newer read brings its own colors.
@@ -1436,6 +1486,77 @@ impl FileView {
             .into_any_element()
     }
 
+    /// Cuts the rows to the width of the view when it changed, in the
+    /// background: while lines wrap, a row holds at most a line of text, so
+    /// every row is one line high and the scrollbar can count on that.
+    fn fit_rows(&mut self, wrap: bool, widths: TextWidths, cx: &mut Context<Self>) {
+        let view = self.list.viewport_bounds().size.width;
+        if view <= px(0.) {
+            // The list is laid out after this frame: look again on the next.
+            if !self.asked_width {
+                self.asked_width = true;
+                cx.notify();
+            }
+            return;
+        }
+        self.asked_width = false;
+        let gutter = px(ROW_PADDING + GUTTER_GAP) + widths.gutter;
+        let text = view - gutter - px(ROW_PADDING);
+        if text <= px(0.) || widths.cell <= px(0.) {
+            return;
+        }
+        let width = match wrap {
+            true => RowWidth::Wrapped(((text / widths.cell) as usize).max(1)),
+            false => RowWidth::Unwrapped,
+        };
+        if width == self.text_rows.width || self.refit == Some(width) {
+            return;
+        }
+        let load_id = self.load_id;
+        let text = self.text_rows.text.clone();
+        let highlight = self.text_rows.highlight.clone();
+        self.refit = Some(width);
+        self._refit = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REFIT_DELAY).await;
+            if !matches!(this.read_with(cx, |this, _| this.refit == Some(width)), Ok(true)) {
+                return;
+            }
+            let text_rows = cx
+                .background_spawn(async move { TextRows::from_highlight(text, highlight, width) })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.refit != Some(width) {
+                    return;
+                }
+                this.refit = None;
+                if this.load_id == load_id {
+                    this.resplit(text_rows, cx);
+                }
+            })
+            .ok();
+        });
+    }
+
+    /// The rows were cut for another width: stay on the same line, and the
+    /// find matches and change marks are made again for the new rows.
+    fn resplit(&mut self, text_rows: TextRows, cx: &mut Context<Self>) {
+        let line = self.first_shown_line();
+        self.text_rows = text_rows;
+        self.list.reset(self.text_rows.rows.len());
+        self.list.scroll_to(ListOffset {
+            item_ix: first_row_to_show(&self.text_rows, line),
+            offset_in_item: px(0.),
+        });
+        self.selection.update(cx, |selection, cx| selection.clear(cx));
+        if self.find.is_some() {
+            self.recompute_find(cx);
+        }
+        if self.shows_changes() {
+            self.refresh_changes(cx);
+        }
+        cx.notify();
+    }
+
     fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if let Some(input) = self.editor() {
             return div()
@@ -1524,6 +1645,7 @@ impl FileView {
                     .into_any_element()
             }
             State::Text => {
+                self.fit_rows(wrap, widths, cx);
                 let settings = crate::settings::Settings::get(cx);
                 let font_size = px(settings.buffer_font_size);
                 let line_height = px(settings.buffer_line_height());
@@ -2201,11 +2323,11 @@ fn has_url_scheme(source: &str) -> bool {
 }
 
 /// The rows of the text view as byte ranges of `text`: a line without its
-/// line ending, or a piece of `MAX_ROW_BYTES` of a longer one. A trailing
-/// newline ends the last line instead of starting an empty one. Alongside
-/// each row is the 1-based logical line it starts (`None` on a continuation
-/// row of a long line).
-fn row_ranges(text: &str) -> (Vec<Range<usize>>, Vec<Option<u32>>) {
+/// line ending, cut into pieces that fit `width`. A trailing newline ends the
+/// last line instead of starting an empty one. Alongside each row is the
+/// 1-based logical line it starts (`None` on a continuation row of a line cut
+/// into pieces).
+fn row_ranges(text: &str, width: RowWidth) -> (Vec<Range<usize>>, Vec<Option<u32>>) {
     let mut rows = Vec::new();
     let mut line_numbers = Vec::new();
     let mut line_start = 0;
@@ -2223,10 +2345,16 @@ fn row_ranges(text: &str) -> (Vec<Range<usize>>, Vec<Option<u32>>) {
         let mut start = line_start;
         let mut continuation = false;
         loop {
-            let mut end = (start + MAX_ROW_BYTES).min(line_end);
-            while !text.is_char_boundary(end) {
-                end -= 1;
-            }
+            let end = match width {
+                RowWidth::Unwrapped => {
+                    let mut end = (start + MAX_ROW_BYTES).min(line_end);
+                    while !text.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    end
+                }
+                RowWidth::Wrapped(columns) => start + wrapped_piece(&text[start..line_end], columns),
+            };
             rows.push(start..end);
             line_numbers.push((!continuation).then_some(line_number));
             if end >= line_end {
@@ -2240,6 +2368,24 @@ fn row_ranges(text: &str) -> (Vec<Range<usize>>, Vec<Option<u32>>) {
     (rows, line_numbers)
 }
 
+/// The end of the first piece of `line` that fits `columns` cells, after the
+/// last space that fits when there is one. At least one character.
+fn wrapped_piece(line: &str, columns: usize) -> usize {
+    let mut cells = 0;
+    let mut space = None;
+    for (offset, character) in line.char_indices() {
+        let width = cell_width(character);
+        if offset > 0 && cells + width > columns {
+            return space.filter(|&at| at < offset).unwrap_or(offset);
+        }
+        cells += width;
+        if character == ' ' || character == '\t' {
+            space = Some(offset + character.len_utf8());
+        }
+    }
+    line.len()
+}
+
 /// What the text widths were measured for.
 #[derive(Clone, PartialEq)]
 struct TextWidthsKey {
@@ -2251,6 +2397,8 @@ struct TextWidthsKey {
 /// Widths of the text view in the buffer font.
 #[derive(Clone, Copy, Default)]
 struct TextWidths {
+    /// One cell of the buffer font.
+    cell: Pixels,
     /// The line numbers, without the padding around them.
     gutter: Pixels,
     /// The widest row when lines do not wrap.
@@ -2262,18 +2410,21 @@ fn gutter_digits(line_count: usize) -> usize {
     line_count.max(1).to_string().len()
 }
 
-/// About how many monospace cells a row takes, to find the widest one: a tab
-/// is four, an East Asian wide character (CJK, Hangul, fullwidth forms,
-/// emoji) two, a control character none, any other character one.
+/// About how many monospace cells a character takes: a tab is four, an East
+/// Asian wide character (CJK, Hangul, fullwidth forms, emoji) two, a control
+/// character none, any other character one.
+fn cell_width(character: char) -> usize {
+    match character {
+        '\t' => 4,
+        character if character.is_control() => 0,
+        character if is_wide(character) => 2,
+        _ => 1,
+    }
+}
+
+/// About how many monospace cells `text` takes.
 fn display_cells(text: &str) -> usize {
-    text.chars()
-        .map(|character| match character {
-            '\t' => 4,
-            character if character.is_control() => 0,
-            character if is_wide(character) => 2,
-            _ => 1,
-        })
-        .sum()
+    text.chars().map(cell_width).sum()
 }
 
 /// Characters that take two cells in a monospace font, by the main blocks of
@@ -2659,7 +2810,7 @@ mod tests {
             "a".repeat(MAX_ROW_BYTES - 10),
             "b".repeat(10)
         );
-        let rows: Vec<SharedString> = row_ranges(&text)
+        let rows: Vec<SharedString> = row_ranges(&text, RowWidth::Unwrapped)
             .0
             .into_iter()
             .map(|range| SharedString::from(text[range].to_string()))
@@ -2727,7 +2878,7 @@ mod tests {
         assert_eq!(marks.count, 1);
         // A continuation row of a long line carries its line's mark.
         let text = format!("first\n{}\nlast", "x".repeat(MAX_ROW_BYTES + 1));
-        let numbers = row_ranges(&text).1;
+        let numbers = row_ranges(&text, RowWidth::Unwrapped).1;
         assert_eq!(numbers, [Some(1), Some(2), None, Some(3)]);
         let mark = [ChangeBlock {
             first_line: 2,
@@ -2886,7 +3037,7 @@ mod tests {
     #[test]
     fn rows_ignore_line_endings_and_the_last_newline() {
         let rows = |text: &str| -> Vec<String> {
-            row_ranges(text)
+            row_ranges(text, RowWidth::Unwrapped)
                 .0
                 .into_iter()
                 .map(|range| text[range].to_string())
@@ -2905,7 +3056,7 @@ mod tests {
         // "é" is two bytes: the first row cannot end inside the last one.
         let line = format!("{}é{}", "a".repeat(MAX_ROW_BYTES - 1), "b".repeat(10));
         let text = format!("{line}\nnext");
-        let rows = row_ranges(&text).0;
+        let rows = row_ranges(&text, RowWidth::Unwrapped).0;
         assert_eq!(
             rows,
             [
@@ -2915,12 +3066,12 @@ mod tests {
             ]
         );
         let huge = "x".repeat(MAX_ROW_BYTES * 3 + 5);
-        assert_eq!(row_ranges(&huge).0.len(), 4);
+        assert_eq!(row_ranges(&huge, RowWidth::Unwrapped).0.len(), 4);
     }
 
     #[test]
     fn rows_know_the_logical_line_they_start() {
-        let numbers = |text: &str| row_ranges(text).1;
+        let numbers = |text: &str| row_ranges(text, RowWidth::Unwrapped).1;
         assert_eq!(numbers(""), Vec::<Option<u32>>::new());
         assert_eq!(numbers("a\nb\n"), [Some(1), Some(2)]);
         assert_eq!(numbers("a\r\nb\r\n"), [Some(1), Some(2)]);
@@ -2932,6 +3083,42 @@ mod tests {
         let rows = TextRows::new(&text, Some("txt"), &SyntaxColors::github_dark());
         assert_eq!(*rows.line_numbers, [Some(1), Some(2), None, Some(3)]);
         assert_eq!(rows.line_count, 3);
+    }
+
+    #[test]
+    fn wrapped_rows_are_one_line_each() {
+        let rows = |text: &str, columns: usize| -> Vec<String> {
+            row_ranges(text, RowWidth::Wrapped(columns))
+                .0
+                .into_iter()
+                .map(|range| text[range].to_string())
+                .collect()
+        };
+        // A line longer than the view is cut into pieces of whole cells.
+        assert_eq!(rows("abcdefghij\nxy\n", 4), ["abcd", "efgh", "ij", "xy"]);
+        // A space is where a line breaks while one fits before it.
+        assert_eq!(rows("hello world\n", 8), ["hello ", "world"]);
+        // A word longer than a line is cut where the line ends.
+        assert_eq!(rows("abcdefgh\n", 3), ["abc", "def", "gh"]);
+        // A wide character takes two cells and is not cut apart.
+        assert_eq!(rows("日本語\n", 4), ["日本", "語"]);
+        // A line that fits stays whole; a blank line stays an empty row.
+        assert_eq!(rows("ab\n\ncd\n", 10), ["ab", "", "cd"]);
+        for row in rows(&"let x = 1; // a long tail\n".repeat(3), 7) {
+            assert!(display_cells(&row) <= 7, "{row}");
+        }
+    }
+
+    #[test]
+    fn wrapped_rows_know_the_logical_line_they_start() {
+        let text = "abcdefghij\nxy\n";
+        assert_eq!(
+            row_ranges(text, RowWidth::Wrapped(4)).1,
+            [Some(1), None, None, Some(2)]
+        );
+        let rows = TextRows::at(text, None, &SyntaxColors::github_dark(), RowWidth::Wrapped(4));
+        assert_eq!(rows.rows.len(), 4);
+        assert_eq!(rows.line_count, 2);
     }
 
     #[test]
@@ -3012,7 +3199,7 @@ mod tests {
         let colors = crate::ui::SyntaxColors::github_dark();
         let code = "// note\r\nfn main() { let s = \"hi\"; }\n";
         let spans = crate::highlight::highlight_uncached(code, Some("rs"), &colors).unwrap();
-        let rows = row_spans(&row_ranges(code).0, &spans);
+        let rows = row_spans(&row_ranges(code, RowWidth::Unwrapped).0, &spans);
         assert_eq!(rows.len(), 2);
         let color_at = |spans: &[(Range<usize>, Hsla)], offset: usize| {
             spans
