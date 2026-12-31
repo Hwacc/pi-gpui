@@ -3541,72 +3541,48 @@ impl HubView {
 
     /// What the macOS menu bar holds, for platforms without one.
     fn render_app_menu(&self, position: Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors.clone();
-        let item = |id: &'static str, label: String, keys: Option<&'static str>| {
-            h_flex()
-                .id(id)
-                .h(ui_px(28., cx))
-                .px(px(8.))
-                .gap(px(8.))
-                .rounded(px(5.))
-                .cursor_pointer()
-                .hover(|style| style.bg(colors.element_hover))
-                .child(
-                    div()
-                        .flex_1()
-                        .child(Label::new(label).size(LabelSize::Small)),
-                )
-                .children(keys.map(KeyHint::new))
-        };
-        let settings = item("app-menu-settings", t!("hub-settings"), Some("⌘,")).on_click(
+        let settings = PopupMenuRow::new(
+            "app-menu-settings",
+            t!("hub-settings"),
             cx.listener(|this, _, window, cx| {
                 this.app_menu = None;
                 this.open_settings(&OpenSettings, window, cx);
             }),
-        );
-        let updates = item("app-menu-updates", t!("hub-check-for-updates"), None).on_click(
+        )
+        .shortcut("⌘,");
+        let updates = PopupMenuRow::new(
+            "app-menu-updates",
+            t!("hub-check-for-updates"),
             cx.listener(|this, _, _, cx| {
                 this.app_menu = None;
                 AutoUpdater::global(cx).update(cx, |updater, cx| updater.check(true, cx));
                 cx.notify();
             }),
         );
-        let about = item("app-menu-about", t!("hub-about"), None).on_click(cx.listener(
-            |this, _, _, cx| {
+        let about = PopupMenuRow::new(
+            "app-menu-about",
+            t!("hub-about"),
+            cx.listener(|this, _, _, cx| {
                 this.app_menu = None;
                 cx.open_url("https://github.com/bytesbay/pi-gpui");
                 cx.notify();
-            },
-        ));
-        let quit = item("app-menu-quit", t!("hub-quit"), Some("⌘Q")).on_click(|_, _, cx| cx.quit());
-        deferred(
-            anchored()
-                .position(position)
-                .anchor(gpui::Corner::TopRight)
-                .child(
-                    v_flex()
-                        .id("app-menu")
-                        .w(px(220.))
-                        .p(px(4.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.elevated_surface_background)
-                        .shadow_lg()
-                        .occlude()
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            this.app_menu = None;
-                            cx.notify();
-                        }))
-                        .child(settings)
-                        .child(updates)
-                        .child(about)
-                        .child(div().my(px(4.)).h(px(1.)).bg(colors.border_variant))
-                        .child(quit),
-                ),
-        )
-        .with_priority(1)
-        .into_any_element()
+            }),
+        );
+        let quit = PopupMenuRow::new("app-menu-quit", t!("hub-quit"), |_, _, cx| cx.quit())
+            .shortcut("⌘Q");
+        PopupMenu::new("app-menu", position)
+            .anchor(gpui::Corner::TopRight)
+            .width(px(220.))
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.app_menu = None;
+                cx.notify();
+            }))
+            .row(settings)
+            .row(updates)
+            .row(about)
+            .separator()
+            .row(quit)
+            .into_any_element()
     }
 
     fn move_panel(&mut self, kind: PanelKind, to: DockSide, cx: &mut Context<Self>) {
