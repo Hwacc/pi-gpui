@@ -23,7 +23,7 @@ use crate::place;
 use crate::selectable::{SelectableText, SpanStyle, TextSelection, find_matches};
 use crate::text_input::{self, TextInput};
 use crate::ui::prelude::*;
-use crate::ui::{AnimationTicker, SyntaxColors};
+use crate::ui::{AnimationTicker, ScrollSource, SyntaxColors};
 
 mod edit;
 
@@ -188,6 +188,49 @@ impl TextRows {
             line_numbers: Arc::new(line_numbers),
             line_count,
         }
+    }
+}
+
+/// The scrollbar of the text view, in rows instead of pixels.
+///
+/// The list measures a row only while it is on screen, and counts the ones it
+/// has not measured yet as zero tall, so a pixel position would stop at the
+/// rows measured so far and its drag could not go further. Rows of a text are
+/// known by their number, so the scrollbar maps its track to the rows instead.
+struct TextScroll {
+    list: ListState,
+    rows: usize,
+    row_height: Pixels,
+}
+
+impl TextScroll {
+    fn visible_rows(&self) -> usize {
+        let height = self.list.viewport_bounds().size.height;
+        ((height / self.row_height).ceil() as usize).max(1)
+    }
+
+    /// The last row that can sit at the top of the view.
+    fn last_top_row(&self) -> usize {
+        self.rows.saturating_sub(self.visible_rows())
+    }
+}
+
+impl ScrollSource for TextScroll {
+    fn overflow(&self) -> Pixels {
+        self.row_height * self.last_top_row() as f32
+    }
+
+    fn scroll_top(&self) -> Pixels {
+        let top = self.list.logical_scroll_top();
+        self.row_height * top.item_ix.min(self.last_top_row()) as f32 + top.offset_in_item
+    }
+
+    fn set_scroll_top(&self, top: Pixels) {
+        let row = (top / self.row_height).round().max(0.) as usize;
+        self.list.scroll_to(ListOffset {
+            item_ix: row.min(self.last_top_row()),
+            offset_in_item: px(0.),
+        });
     }
 }
 
@@ -1588,13 +1631,21 @@ impl FileView {
                 )
                 .size_full()
                 .py(px(8.));
+                let scrollbar = Scrollbar::new(
+                    "file-view-scrollbar",
+                    TextScroll {
+                        list: self.list.clone(),
+                        rows: self.text_rows.rows.len(),
+                        row_height: line_height,
+                    },
+                );
                 if wrap {
                     div()
                         .relative()
                         .flex_1()
                         .min_h(px(0.))
                         .child(lines)
-                        .child(Scrollbar::new("file-view-scrollbar", self.list.clone()))
+                        .child(scrollbar)
                         .children(self.render_find_bar(cx))
                         .into_any_element()
                 } else {
@@ -1613,7 +1664,7 @@ impl FileView {
                         .flex_1()
                         .min_h(px(0.))
                         .child(scroller)
-                        .child(Scrollbar::new("file-view-scrollbar", self.list.clone()))
+                        .child(scrollbar)
                         .children(self.render_find_bar(cx))
                         .into_any_element()
                 }
@@ -2888,6 +2939,26 @@ mod tests {
         assert_eq!(first_row_to_show(&long, 3), 1);
         let wrapped = rows(&format!("a\n{}\nb\n", "x".repeat(400)));
         assert_eq!(first_row_to_show(&wrapped, 3), 2);
+    }
+
+    #[test]
+    fn the_text_scrollbar_moves_by_rows() {
+        let list = ListState::new(5_000, ListAlignment::Top, px(400.));
+        let scroll = TextScroll {
+            list: list.clone(),
+            rows: 5_000,
+            row_height: px(20.),
+        };
+        // Before the list is laid out the view holds one row, so any row can
+        // be the top one.
+        assert_eq!(scroll.overflow(), px(20. * 4_999.));
+        scroll.set_scroll_top(px(2_000.));
+        assert_eq!(list.logical_scroll_top().item_ix, 100);
+        assert_eq!(scroll.scroll_top(), px(2_000.));
+        // A drag past the end stops at the last row, not past the text.
+        scroll.set_scroll_top(px(1_000_000.));
+        assert_eq!(list.logical_scroll_top().item_ix, 4_999);
+        assert_eq!(scroll.scroll_top(), scroll.overflow());
     }
 
     #[test]
