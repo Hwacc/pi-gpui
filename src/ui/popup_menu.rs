@@ -14,6 +14,8 @@ use super::theme::{ActiveTheme as _, Color};
 use super::{h_flex, v_flex};
 
 const ROW_HEIGHT: f32 = 28.;
+/// A longer label (a setup has a name of the user's) is cut off.
+const MAX_WIDTH: f32 = 360.;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type DismissHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
@@ -24,8 +26,8 @@ enum Leading {
     Check(bool),
 }
 
-/// One row of a [`PopupMenu`]. A row with neither `icon` nor `check` starts its
-/// label at the same place as a row with one, because the slots are absent.
+/// One row of a [`PopupMenu`]. Without `icon` or `check` nothing is kept free
+/// for them: the label starts at the left edge.
 pub struct PopupMenuRow {
     id: ElementId,
     leading: Leading,
@@ -120,7 +122,8 @@ impl PopupMenu {
         self
     }
 
-    /// Width of the panel; its rows fit the longest label without one.
+    /// The least width of the panel. It grows with its longest label, which
+    /// differs a lot between languages.
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = Some(width);
         self
@@ -155,7 +158,11 @@ impl PopupMenu {
         color: Color,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.row(PopupMenuRow::new(id, label, on_click).icon(icon).color(color))
+        self.row(
+            PopupMenuRow::new(id, label, on_click)
+                .icon(icon)
+                .color(color),
+        )
     }
 
     pub fn row(mut self, row: PopupMenuRow) -> Self {
@@ -164,8 +171,7 @@ impl PopupMenu {
     }
 
     pub fn rows(mut self, rows: impl IntoIterator<Item = PopupMenuRow>) -> Self {
-        self.entries
-            .extend(rows.into_iter().map(Entry::Item));
+        self.entries.extend(rows.into_iter().map(Entry::Item));
         self
     }
 
@@ -189,90 +195,89 @@ impl RenderOnce for PopupMenu {
                 .position(self.position)
                 .anchor(self.anchor.unwrap_or(Corner::TopLeft))
                 .child(
-                v_flex()
-                    .id(self.id)
-                    .when_some(self.width, |this, width| this.w(width))
-                    .p(px(4.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.elevated_surface_background)
-                    .shadow_lg()
-                    .occlude()
-                    // A press on the menu must not reach what is under it.
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .when_some(self.on_dismiss, |this, on_dismiss| {
-                        this.on_mouse_down_out(move |event, window, cx| {
-                            on_dismiss(event, window, cx)
+                    v_flex()
+                        .id(self.id)
+                        .when_some(self.width, |this, width| this.min_w(width))
+                        .max_w(ui_px(MAX_WIDTH, cx))
+                        .p(px(4.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(colors.border)
+                        .bg(colors.elevated_surface_background)
+                        .shadow_lg()
+                        .occlude()
+                        // A press on the menu must not reach what is under it.
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .when_some(self.on_dismiss, |this, on_dismiss| {
+                            this.on_mouse_down_out(move |event, window, cx| {
+                                on_dismiss(event, window, cx)
+                            })
                         })
-                    })
-                    .children(self.entries.into_iter().map(|entry| {
-                        match entry {
-                            Entry::Separator => div()
-                                .my(px(4.))
-                                .h(px(1.))
-                                .bg(colors.border_variant)
-                                .into_any_element(),
-                            Entry::Section(text) => div()
-                                .px(px(8.))
-                                .py(px(4.))
-                                .child(
-                                    Label::new(text)
-                                        .size(LabelSize::XSmall)
-                                        .color(Color::Placeholder),
-                                )
-                                .into_any_element(),
-                            Entry::Item(PopupMenuRow {
-                                id,
-                                leading,
-                                label,
-                                shortcut,
-                                color,
-                                enabled,
-                                on_click,
-                            }) => {
-                                let label = Label::new(label)
-                                    .size(LabelSize::Small)
-                                    .color(color)
-                                    .truncate();
-                                let row = h_flex()
-                                    .id(id)
-                                    .h(ui_px(ROW_HEIGHT, cx))
+                        .children(self.entries.into_iter().map(|entry| {
+                            match entry {
+                                Entry::Separator => div()
+                                    .my(px(4.))
+                                    .h(px(1.))
+                                    .bg(colors.border_variant)
+                                    .into_any_element(),
+                                Entry::Section(text) => div()
                                     .px(px(8.))
-                                    .gap(px(8.))
-                                    .rounded(px(5.))
-                                    .when(enabled, |this| {
-                                        this.cursor_pointer().hover(|style| {
-                                            style.bg(colors.element_hover)
+                                    .py(px(4.))
+                                    .child(
+                                        Label::new(text)
+                                            .size(LabelSize::XSmall)
+                                            .color(Color::Placeholder),
+                                    )
+                                    .into_any_element(),
+                                Entry::Item(PopupMenuRow {
+                                    id,
+                                    leading,
+                                    label,
+                                    shortcut,
+                                    color,
+                                    enabled,
+                                    on_click,
+                                }) => {
+                                    let label = Label::new(label)
+                                        .size(LabelSize::Small)
+                                        .color(color)
+                                        .truncate();
+                                    let row = h_flex()
+                                        .id(id)
+                                        .h(ui_px(ROW_HEIGHT, cx))
+                                        .px(px(8.))
+                                        .gap(px(8.))
+                                        .rounded(px(5.))
+                                        .when(enabled, |this| {
+                                            this.cursor_pointer()
+                                                .hover(|style| style.bg(colors.element_hover))
                                         })
-                                    })
-                                    .when(!enabled, |this| this.opacity(0.45));
-                                let row = match leading {
-                                    Leading::None => row,
-                                    Leading::Icon(icon) => row.child(
-                                        Icon::new(icon).size(IconSize::XSmall).color(color),
-                                    ),
-                                    Leading::Check(checked) => row.child(
-                                        div().w(ui_px(12., cx)).when(checked, |this| {
-                                            this.child(
-                                                Icon::new(IconName::Check)
-                                                    .size(IconSize::XSmall),
-                                            )
-                                        }),
-                                    ),
-                                };
-                                match shortcut {
-                                    Some(keys) => row
-                                        .child(div().flex_1().child(label))
-                                        .child(KeyHint::new(keys)),
-                                    None => row.child(label),
+                                        .when(!enabled, |this| this.opacity(0.45));
+                                    let row = match leading {
+                                        Leading::None => row,
+                                        Leading::Icon(icon) => row.child(
+                                            Icon::new(icon).size(IconSize::XSmall).color(color),
+                                        ),
+                                        Leading::Check(checked) => {
+                                            row.child(div().flex_none().w(ui_px(12., cx)).when(
+                                                checked,
+                                                |this| {
+                                                    this.child(
+                                                        Icon::new(IconName::Check)
+                                                            .size(IconSize::XSmall),
+                                                    )
+                                                },
+                                            ))
+                                        }
+                                    };
+                                    row.child(div().flex_auto().min_w(px(0.)).child(label))
+                                        .children(shortcut.map(KeyHint::new))
+                                        .when(enabled, |this| this.on_click(on_click))
+                                        .into_any_element()
                                 }
-                                .when(enabled, |this| this.on_click(on_click))
-                                .into_any_element()
                             }
-                        }
-                    })),
-            ),
+                        })),
+                ),
         )
         .with_priority(1)
     }

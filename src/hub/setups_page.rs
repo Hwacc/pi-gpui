@@ -3,9 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{
-    AnyElement, App, Context, ElementId, Pixels, Point, SharedString, div, px,
-};
+use gpui::{AnyElement, App, Context, ElementId, Pixels, Point, SharedString, div, px};
 
 use super::{HubView, InstallationState, OpenSettings, SETTINGS_FIELD_CONTEXT};
 use crate::settings::{self, Settings};

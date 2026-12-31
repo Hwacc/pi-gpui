@@ -3887,8 +3887,8 @@ impl HubView {
                 cx.notify();
             }),
         );
-        let quit = PopupMenuRow::new("app-menu-quit", t!("hub-quit"), |_, _, cx| cx.quit())
-            .shortcut("⌘Q");
+        let quit =
+            PopupMenuRow::new("app-menu-quit", t!("hub-quit"), |_, _, cx| cx.quit()).shortcut("⌘Q");
         PopupMenu::new("app-menu", position)
             .anchor(gpui::Corner::TopRight)
             .width(px(220.))
