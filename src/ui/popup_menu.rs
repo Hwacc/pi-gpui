@@ -233,7 +233,8 @@ impl RenderOnce for PopupMenu {
                             }) => {
                                 let label = Label::new(label)
                                     .size(LabelSize::Small)
-                                    .color(color);
+                                    .color(color)
+                                    .truncate();
                                 let row = h_flex()
                                     .id(id)
                                     .h(ui_px(ROW_HEIGHT, cx))
