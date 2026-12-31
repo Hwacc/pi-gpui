@@ -10,8 +10,9 @@ use std::time::{Duration, SystemTime};
 
 use futures::lock::Mutex;
 use gpui::{
-    AnyElement, App, Asset as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    Hsla, KeyBinding, ListAlignment, ListOffset, ListState, MouseButton, Pixels, ScrollHandle,
+    AnyElement, App, Asset as _, Bounds, Context, DispatchPhase, Element, ElementId, Entity,
+    EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla, KeyBinding, LayoutId,
+    ListAlignment, ListOffset, ListState, MouseButton, Pixels, ScrollHandle, ScrollWheelEvent,
     SharedString, Subscription, Task, TextRun, Window, actions, div, list, point, px,
 };
 
@@ -172,7 +173,11 @@ impl TextRows {
     fn at(text: &str, language: Option<&str>, colors: &SyntaxColors, width: RowWidth) -> Self {
         let highlight =
             crate::highlight::highlight_uncached(text, language, colors).unwrap_or_default();
-        Self::from_highlight(SharedString::from(text.to_string()), Arc::new(highlight), width)
+        Self::from_highlight(
+            SharedString::from(text.to_string()),
+            Arc::new(highlight),
+            width,
+        )
     }
 
     /// The same text in rows of another width, from the text and its colors
@@ -230,6 +235,7 @@ impl TextRows {
 /// has not measured yet as zero tall, so a pixel position would stop at the
 /// rows measured so far and its drag could not go further. Rows of a text are
 /// known by their number, so the scrollbar maps its track to the rows instead.
+#[derive(Clone)]
 struct TextScroll {
     list: ListState,
     rows: usize,
@@ -250,6 +256,11 @@ impl TextScroll {
 
     fn range(&self) -> Pixels {
         scroll_range(self.rows, self.content_height(), self.row_height)
+    }
+
+    /// Wheel delta in pixels, with a positive `delta_y` moving toward the top.
+    fn wheel(&self, delta_y: Pixels) {
+        self.set_scroll_top(self.scroll_top() - delta_y);
     }
 }
 
@@ -272,6 +283,85 @@ impl ScrollSource for TextScroll {
             item_ix: row,
             offset_in_item: top - self.row_height * row as f32,
         });
+    }
+}
+
+/// Scrolls `content` by rows on the wheel instead of leaving the wheel to
+/// `ListState`: after a row-index jump most items above the view are unmeasured
+/// and count as zero tall there, so its pixel wheel math jumps back up.
+struct TextRowWheel {
+    content: Option<AnyElement>,
+    source: TextScroll,
+}
+
+impl IntoElement for TextRowWheel {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for TextRowWheel {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut content = self.content.take().expect("laid out once");
+        let layout_id = content.request_layout(window, cx);
+        (layout_id, content)
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        content: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        content.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        content: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let source = self.source.clone();
+        window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+            if phase != DispatchPhase::Capture || !bounds.contains(&event.position) {
+                return;
+            }
+            let delta = event.delta.pixel_delta(source.row_height);
+            if delta.y == px(0.) || delta.x.abs() > delta.y.abs() {
+                return;
+            }
+            source.wheel(delta.y);
+            cx.stop_propagation();
+            window.refresh();
+        });
+        content.paint(window, cx);
     }
 }
 
@@ -1513,7 +1603,10 @@ impl FileView {
         self.refit = Some(width);
         self._refit = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REFIT_DELAY).await;
-            if !matches!(this.read_with(cx, |this, _| this.refit == Some(width)), Ok(true)) {
+            if !matches!(
+                this.read_with(cx, |this, _| this.refit == Some(width)),
+                Ok(true)
+            ) {
                 return;
             }
             let text_rows = cx
@@ -1542,7 +1635,8 @@ impl FileView {
             item_ix: first_row_to_show(&self.text_rows, line),
             offset_in_item: px(0.),
         });
-        self.selection.update(cx, |selection, cx| selection.clear(cx));
+        self.selection
+            .update(cx, |selection, cx| selection.clear(cx));
         if self.find.is_some() {
             self.recompute_find(cx);
         }
@@ -1758,14 +1852,16 @@ impl FileView {
                 )
                 .size_full()
                 .py(px(TEXT_PADDING));
-                let scrollbar = Scrollbar::new(
-                    "file-view-scrollbar",
-                    TextScroll {
-                        list: self.list.clone(),
-                        rows: self.text_rows.rows.len(),
-                        row_height: line_height,
-                    },
-                );
+                let source = TextScroll {
+                    list: self.list.clone(),
+                    rows: self.text_rows.rows.len(),
+                    row_height: line_height,
+                };
+                let lines = TextRowWheel {
+                    content: Some(lines.into_any_element()),
+                    source: source.clone(),
+                };
+                let scrollbar = Scrollbar::new("file-view-scrollbar", source);
                 if wrap {
                     div()
                         .relative()
@@ -2348,7 +2444,9 @@ fn row_ranges(text: &str, width: RowWidth) -> (Vec<Range<usize>>, Vec<Option<u32
                     }
                     end
                 }
-                RowWidth::Wrapped(columns) => start + wrapped_piece(&text[start..line_end], columns),
+                RowWidth::Wrapped(columns) => {
+                    start + wrapped_piece(&text[start..line_end], columns)
+                }
             };
             rows.push(start..end);
             line_numbers.push((!continuation).then_some(line_number));
@@ -3121,7 +3219,12 @@ mod tests {
             row_ranges(text, RowWidth::Wrapped(4)).1,
             [Some(1), None, None, Some(2)]
         );
-        let rows = TextRows::at(text, None, &SyntaxColors::github_dark(), RowWidth::Wrapped(4));
+        let rows = TextRows::at(
+            text,
+            None,
+            &SyntaxColors::github_dark(),
+            RowWidth::Wrapped(4),
+        );
         assert_eq!(rows.rows.len(), 4);
         assert_eq!(rows.line_count, 2);
     }
@@ -3159,6 +3262,24 @@ mod tests {
         // A drag past the end stops there, not past the text.
         scroll.set_scroll_top(px(1_000_000.));
         assert_eq!(scroll.scroll_top(), scroll.overflow());
+    }
+
+    #[test]
+    fn wheel_after_a_row_jump_moves_from_there() {
+        let list = ListState::new(100_000, ListAlignment::Top, px(400.));
+        let scroll = TextScroll {
+            list: list.clone(),
+            rows: 100_000,
+            row_height: px(20.),
+        };
+        scroll.set_scroll_top(px(1_000_000.));
+        scroll.wheel(px(2_000.));
+        assert_eq!(scroll.scroll_top(), px(998_000.));
+        assert_eq!(list.logical_scroll_top().item_ix, 49_900);
+        scroll.wheel(px(-60.));
+        assert_eq!(scroll.scroll_top(), px(998_060.));
+        scroll.wheel(px(10_000_000.));
+        assert_eq!(scroll.scroll_top(), px(0.));
     }
 
     #[test]
