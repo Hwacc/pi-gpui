@@ -1,6 +1,6 @@
 # pi on another machine
 
-Pi GPUI can run pi on a server or another computer and show it like a local project. pi goes on working there when you close the app, the laptop sleeps or the network is gone; the app picks the session up again when it is back.
+Pi GPUI can run pi on a server or another computer and show it like a local project. pi goes on working there when you close the app, the laptop sleeps or the network is gone; the app picks the session up again when it is back. There is a short video on [pi-gpui.dev/ssh](https://pi-gpui.dev/ssh/).
 
 This is new and in beta. It was tested with a Mac mini and an Ubuntu 24.04 VM (arm64).
 

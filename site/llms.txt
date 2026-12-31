@@ -21,6 +21,7 @@
 
 ## Features
 
+- pi on a server or another computer over ssh, shown like a local project; pi keeps working there when the laptop is closed (beta, https://pi-gpui.dev/ssh/).
 - Projects and their pi sessions in a sidebar; every open session runs its own pi, so switching never stops work.
 - Slash commands, including pi extension commands, prompt templates and skills, plus `/compact`, `/tree`, `/fork`, `/clone`, `/model`, `/new`, `/name`, `/session`, `/copy` and `/export`.
 - Skills anywhere in a message, and several at once.

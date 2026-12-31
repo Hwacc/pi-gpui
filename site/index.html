@@ -16,13 +16,13 @@
 <meta property="og:url" content="https://pi-gpui.dev/">
 <meta property="og:title" content="Pi GPUI: a native GUI for the pi coding agent">
 <meta property="og:description" content="A native GUI for your installed pi coding agent, built with Rust and GPUI for macOS, Linux and Windows.">
-<meta property="og:image" content="https://pi-gpui.dev/img/og.jpg?v=3">
+<meta property="og:image" content="https://pi-gpui.dev/img/og.jpg?v=4">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Pi GPUI: a native GUI for the pi coding agent">
 <meta name="twitter:description" content="A native GUI for your installed pi coding agent, built with Rust and GPUI for macOS, Linux and Windows.">
-<meta name="twitter:image" content="https://pi-gpui.dev/img/og.jpg?v=3">
+<meta name="twitter:image" content="https://pi-gpui.dev/img/og.jpg?v=4">
 
 <link rel="icon" href="/img/icon.svg" type="image/svg+xml">
 <link rel="icon" href="/img/favicon-64.png" type="image/png" sizes="64x64">
@@ -41,7 +41,7 @@
   "operatingSystem": "macOS 13 or newer (Apple silicon, Intel), Linux (x86_64, arm64), Windows 10 or newer (x86_64)",
   "url": "https://pi-gpui.dev/",
   "downloadUrl": "https://github.com/bytesbay/pi-gpui/releases/latest",
-  "image": "https://pi-gpui.dev/img/og.jpg?v=3",
+  "image": "https://pi-gpui.dev/img/og.jpg?v=4",
   "screenshot": "https://pi-gpui.dev/img/shot-dialog.jpg",
   "softwareRequirements": "pi 1.4 or newer within pi 1.x",
   "programmingLanguage": "Rust",
@@ -160,6 +160,7 @@
     <a href="#doom">DOOM</a>
     <a href="#faq">FAQ</a>
     <a href="/compare/">Compare</a>
+    <a href="/ssh/">SSH</a>
     <a data-stars href="https://github.com/bytesbay/pi-gpui" rel="noopener">GitHub</a>
   </nav>
   <a class="btn btn-small" data-download href="https://github.com/bytesbay/pi-gpui/releases/latest">Download</a>
@@ -183,9 +184,9 @@
 
   <section class="demo reveal" aria-label="Pi GPUI in use">
     <div class="frame frame-window">
-      <video src="/demo.mp4?v=6" poster="/img/demo-poster.webp?v=6" width="1920" height="1302" autoplay muted loop playsinline preload="metadata" aria-label="Sessions work in several projects while pi adds retries with backoff to a Rust sync client, runs cargo test, and the diff opens in the Changes panel"></video>
+      <video src="/demo.mp4?v=7" poster="/img/demo-poster.webp?v=7" width="1920" height="1302" autoplay muted loop playsinline preload="metadata" aria-label="Pi GPUI on a Mac: pi adds retries with backoff to a Rust sync client, the diff opens in the Changes panel, two subagents check the code, and a terminal runs cargo test next to the chat"></video>
     </div>
-    <p class="caption mono">Recorded in the app: pi adds retries to a Rust client, runs the tests, and the diff opens in Changes while two other sessions keep working. Model replies are scripted so the take is repeatable; the app, edits and cargo test are real.</p>
+    <p class="caption mono">Recorded in the app: pi adds retries to a Rust client, two subagents check the code, and a terminal runs the tests next to the chat. Model replies are scripted so the take is repeatable, and the desktop around the window is drawn. The app, the edits and cargo test are real.</p>
   </section>
 
   <section class="strip" aria-label="Built with">
@@ -279,6 +280,21 @@
         <span class="mono tag">Y / N</span>
         <h3>Questions in the chat</h3>
         <p>When an extension asks you something, it shows up as a card in the chat. Answer with a click, a number or the arrow keys.</p>
+      </article>
+      <article class="card">
+        <span class="mono tag">ssh</span>
+        <h3>pi on a server</h3>
+        <p>Run pi on another machine over ssh, shown like a local project. Close the laptop and it goes on. <a href="/ssh/">See how it works</a>.</p>
+      </article>
+      <article class="card">
+        <span class="mono tag">⌃`</span>
+        <h3>Terminals and files in tabs</h3>
+        <p>Open a shell or a project file in a tab. Drag the tab to the side to have it next to the chat.</p>
+      </article>
+      <article class="card">
+        <span class="mono tag">background</span>
+        <h3>Subagents at work</h3>
+        <p>With the pi-subagents extension, you see what each agent does, read its log and stop it, without leaving the chat.</p>
       </article>
       <article class="card">
         <span class="mono tag">⌘⇧M</span>
@@ -430,6 +446,7 @@ models · tools · extensions · your files</pre>
     <a href="https://github.com/bytesbay/pi-gpui/releases" rel="noopener">Releases</a>
     <a href="/compare/">Compare</a>
     <a href="/linux/">Linux</a>
+    <a href="/ssh/">SSH</a>
     <a href="/changelog/">Changelog</a>
   </span>
 </footer>
