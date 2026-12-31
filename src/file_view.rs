@@ -23,8 +23,10 @@ use crate::markdown;
 use crate::place;
 use crate::selectable::{SelectableText, SpanStyle, TextSelection, find_matches};
 use crate::text_input::{self, TextInput};
+#[cfg(test)]
+use crate::ui::SyntaxColors;
 use crate::ui::prelude::*;
-use crate::ui::{AnimationTicker, ScrollSource, SyntaxColors};
+use crate::ui::{AnimationTicker, ScrollSource};
 
 mod edit;
 
@@ -160,34 +162,24 @@ struct TextRows {
     /// width of the text when lines do not wrap.
     widest_row: usize,
     widest_cells: usize,
-    /// The text and its colors, kept to cut the rows again for another width.
-    text: SharedString,
-    highlight: Arc<Vec<(Range<usize>, Hsla)>>,
     /// The width the rows were cut to.
     width: RowWidth,
 }
 
+type SyntaxHighlight = Arc<Vec<(Range<usize>, Hsla)>>;
+
 impl TextRows {
-    /// Splits and highlights `text` into rows that fit `width`; slow for large
-    /// files, so it runs in the background.
+    #[cfg(test)]
     fn at(text: &str, language: Option<&str>, colors: &SyntaxColors, width: RowWidth) -> Self {
         let highlight =
             crate::highlight::highlight_uncached(text, language, colors).unwrap_or_default();
-        Self::from_highlight(
-            SharedString::from(text.to_string()),
-            Arc::new(highlight),
-            width,
-        )
+        Self::from_highlight(text, &highlight, width)
     }
 
-    /// The same text in rows of another width, from the text and its colors
-    /// of the rows it was made from.
-    fn from_highlight(
-        text: SharedString,
-        highlight: Arc<Vec<(Range<usize>, Hsla)>>,
-        width: RowWidth,
-    ) -> Self {
-        let (ranges, line_numbers) = row_ranges(&text, width);
+    /// Splits `text` into rows that fit `width` and colors them from
+    /// `highlight`; slow for large files, so it runs in the background.
+    fn from_highlight(text: &str, highlight: &[(Range<usize>, Hsla)], width: RowWidth) -> Self {
+        let (ranges, line_numbers) = row_ranges(text, width);
         let line_count = line_numbers.iter().flatten().count();
         let (widest_row, widest_cells) = ranges
             .iter()
@@ -195,7 +187,7 @@ impl TextRows {
             .enumerate()
             .max_by_key(|&(_, cells)| cells)
             .unwrap_or((0, 0));
-        let spans = row_spans(&ranges, &highlight)
+        let spans = row_spans(&ranges, highlight)
             .into_iter()
             .map(|row| {
                 row.into_iter()
@@ -222,8 +214,6 @@ impl TextRows {
             widest_cells,
             line_numbers: Arc::new(line_numbers),
             line_count,
-            text,
-            highlight,
             width,
         }
     }
@@ -560,6 +550,10 @@ pub struct FileView {
     path: PathBuf,
     state: State,
     text: SharedString,
+    /// Syntax colors of `text`, shared by the rows cut from it.
+    highlight: SyntaxHighlight,
+    /// Bumped whenever `highlight` changes, to drop rows built from older colors.
+    highlight_epoch: u64,
     text_rows: TextRows,
     stats: Option<TextStats>,
     list: ListState,
@@ -638,6 +632,8 @@ impl FileView {
             path,
             state: State::Loading,
             text: SharedString::default(),
+            highlight: SyntaxHighlight::default(),
+            highlight_epoch: 0,
             text_rows: TextRows::default(),
             stats: None,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
@@ -690,24 +686,28 @@ impl FileView {
         let rows_width = self.text_rows.width;
         let load = cx.background_spawn(async move {
             let (stamp, preview) = read_with_stamp(&path);
-            let (text_rows, stats) = match &preview {
-                Preview::Text(text, _) => (
-                    TextRows::at(text, language(&path), &colors, rows_width),
-                    Some(TextStats::new(text)),
-                ),
-                _ => (TextRows::default(), None),
+            let (text_rows, stats, highlight) = match &preview {
+                Preview::Text(text, _) => {
+                    let highlight: SyntaxHighlight = Arc::new(
+                        crate::highlight::highlight_uncached(text, language(&path), &colors)
+                            .unwrap_or_default(),
+                    );
+                    let rows = TextRows::from_highlight(text, &highlight, rows_width);
+                    (rows, Some(TextStats::new(text)), highlight)
+                }
+                _ => (TextRows::default(), None, SyntaxHighlight::default()),
             };
-            (stamp, preview, text_rows, stats)
+            (stamp, preview, text_rows, stats, highlight)
         });
         self._load = cx.spawn(async move |this, cx| {
-            let (stamp, preview, text_rows, stats) = load.await;
+            let (stamp, preview, text_rows, stats, highlight) = load.await;
             this.update(cx, |this, cx| {
                 if !read_is_current(load_id, this.load_id) {
                     return;
                 }
                 this.reading = false;
                 this.stamp = stamp;
-                this.apply(preview, text_rows, stats, cx);
+                this.apply(preview, text_rows, stats, highlight, cx);
                 this.restore_edits(cx);
                 cx.notify();
             })
@@ -852,6 +852,7 @@ impl FileView {
         preview: Preview,
         text_rows: TextRows,
         stats: Option<TextStats>,
+        highlight: SyntaxHighlight,
         cx: &mut Context<Self>,
     ) {
         let mut scroll = self.list.logical_scroll_top();
@@ -866,6 +867,8 @@ impl FileView {
         self.refit = None;
         self._refit = Task::ready(());
         self.asked_width = false;
+        self.highlight = highlight;
+        self.highlight_epoch += 1;
         let previous_image = match &self.state {
             State::Image { frame, .. } => Some(frame.clone()),
             _ => None,
@@ -1131,18 +1134,56 @@ impl FileView {
         let text = self.text.clone();
         let path = self.path.clone();
         let colors = cx.theme().colors.syntax;
-        let rows_width = self.text_rows.width;
         self._highlight = cx.spawn(async move |this, cx| {
+            let highlight: SyntaxHighlight = Arc::new(
+                cx.background_spawn({
+                    let text = text.clone();
+                    async move {
+                        crate::highlight::highlight_uncached(
+                            text.as_ref(),
+                            language(&path),
+                            &colors,
+                        )
+                        .unwrap_or_default()
+                    }
+                })
+                .await,
+            );
+            let next = this
+                .update(cx, |this, cx| {
+                    // A newer read brings its own colors.
+                    if this.load_id != load_id {
+                        return None;
+                    }
+                    this.highlight = highlight.clone();
+                    this.highlight_epoch += 1;
+                    // A running refit either picks the new colors up or sees the
+                    // epoch change and restarts; either way it owns the rows now.
+                    if this.refit.is_some() {
+                        cx.notify();
+                        return None;
+                    }
+                    Some((this.text_rows.width, this.highlight_epoch))
+                })
+                .ok()
+                .flatten();
+            let Some((width, epoch)) = next else {
+                return;
+            };
             let text_rows = cx
-                .background_spawn(async move {
-                    TextRows::at(text.as_ref(), language(&path), &colors, rows_width)
+                .background_spawn({
+                    let text = text.clone();
+                    let highlight = highlight.clone();
+                    async move { TextRows::from_highlight(&text, &highlight, width) }
                 })
                 .await;
             this.update(cx, |this, cx| {
-                // A newer read brings its own colors.
-                if this.load_id == load_id {
-                    this.text_rows = text_rows;
-                    cx.notify();
+                if this.load_id == load_id
+                    && this.highlight_epoch == epoch
+                    && this.refit.is_none()
+                    && this.text_rows.width == width
+                {
+                    this.resplit(text_rows, cx);
                 }
             })
             .ok();
@@ -1598,27 +1639,37 @@ impl FileView {
             return;
         }
         let load_id = self.load_id;
-        let text = self.text_rows.text.clone();
-        let highlight = self.text_rows.highlight.clone();
         self.refit = Some(width);
         self._refit = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REFIT_DELAY).await;
-            if !matches!(
-                this.read_with(cx, |this, _| this.refit == Some(width)),
-                Ok(true)
-            ) {
+            let captured = this
+                .read_with(cx, |this, _| {
+                    (this.refit == Some(width)).then(|| {
+                        (
+                            this.text.clone(),
+                            this.highlight.clone(),
+                            this.highlight_epoch,
+                        )
+                    })
+                })
+                .ok()
+                .flatten();
+            let Some((text, highlight, epoch)) = captured else {
                 return;
-            }
+            };
             let text_rows = cx
-                .background_spawn(async move { TextRows::from_highlight(text, highlight, width) })
+                .background_spawn(async move { TextRows::from_highlight(&text, &highlight, width) })
                 .await;
             this.update(cx, |this, cx| {
                 if this.refit != Some(width) {
                     return;
                 }
                 this.refit = None;
-                if this.load_id == load_id {
+                if this.load_id == load_id && this.highlight_epoch == epoch {
                     this.resplit(text_rows, cx);
+                } else {
+                    // Colors or the file changed meanwhile; cut again from the new ones.
+                    cx.notify();
                 }
             })
             .ok();
@@ -1643,10 +1694,12 @@ impl FileView {
             item_ix,
             offset_in_item: top.offset_in_item,
         });
-        self.selection
-            .update(cx, |selection, cx| selection.clear(cx));
-        if self.find.is_some() {
-            self.recompute_find(cx);
+        if !(self.preview && (is_markdown(&self.path) || is_svg(&self.path))) {
+            self.selection
+                .update(cx, |selection, cx| selection.clear(cx));
+            if self.find.is_some() {
+                self.recompute_find(cx);
+            }
         }
         if self.shows_changes() {
             self.refresh_changes(cx);
