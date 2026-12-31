@@ -11,7 +11,9 @@
 //! - any pi extension that reports plan limits under [`LIMITS_KEY`] (see
 //!   `docs/PLUGINS.md`). The app itself never asks a provider: that takes the
 //!   person's login;
-//! - sections of their own that extensions add under [`SECTION_KEY`].
+//! - sections of their own that extensions add under [`SECTION_KEY`];
+//! - the other statuses extensions set, which pi's terminal shows in its
+//!   footer.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -25,6 +27,8 @@ pub(super) const LIMITS_KEY: &str = "pi-gpui:limits";
 /// Other extensions add a section to the popover under this and a name of
 /// their own.
 pub(super) const SECTION_KEY: &str = "pi-gpui:section:";
+/// Keys that start like this are for the app and not for reading.
+pub(super) const OWN_KEYS: &str = "pi-gpui:";
 /// The popover is for a glance: what does not fit is left out.
 const SECTION_ROWS: usize = 12;
 const DEFAULT_RESERVE_TOKENS: u64 = 16_384;
@@ -162,6 +166,51 @@ impl Section {
             .collect();
         (!title.is_empty() && !rows.is_empty()).then_some(Self { title, rows })
     }
+}
+
+/// The most a status of an extension takes.
+const STATUS_CHARS: usize = 300;
+
+/// The text of a plain `setStatus`, which pi's terminal shows in its footer.
+/// It is written for a terminal: colors and links come as escape sequences,
+/// and those are left out. `None` when nothing is left to show.
+pub(super) fn plain_status(text: &str) -> Option<String> {
+    let mut plain = String::new();
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character != '\u{1b}' {
+            plain.push(if character.is_control() {
+                ' '
+            } else {
+                character
+            });
+            continue;
+        }
+        match characters.next() {
+            // `ESC [ … letter`: a color or a move of the cursor.
+            Some('[') => {
+                characters.find(|character| ('@'..='~').contains(character));
+            }
+            // `ESC ] … BEL` or `ESC ] … ESC \`: a link or a title.
+            Some(']') => {
+                while let Some(character) = characters.next() {
+                    if character == '\u{7}' {
+                        break;
+                    }
+                    if character == '\u{1b}' {
+                        characters.next_if_eq(&'\\');
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let plain = crate::sessions::one_line(
+        &plain.split_whitespace().collect::<Vec<_>>().join(" "),
+        STATUS_CHARS,
+    );
+    (!plain.is_empty()).then_some(plain)
 }
 
 /// What the bridge extension reports.
@@ -359,6 +408,26 @@ pub(super) fn short_limit_name(window_minutes: u64) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_status_for_the_terminal_becomes_plain_text() {
+        let plain = |text: &str| plain_status(text);
+        assert_eq!(plain("🔒 沙箱已启用").as_deref(), Some("🔒 沙箱已启用"));
+        assert_eq!(
+            plain("\u{1b}[38;2;1;2;3mplan\u{1b}[39m \u{1b}[1mmode\u{1b}[0m").as_deref(),
+            Some("plan mode")
+        );
+        // A link, ended both ways, and one that never ends.
+        let link = "\u{1b}]8;;https://pi.dev\u{7}docs\u{1b}]8;;\u{1b}\\ here";
+        assert_eq!(plain(link).as_deref(), Some("docs here"));
+        assert_eq!(plain("ok \u{1b}]8;;https://pi.dev").as_deref(), Some("ok"));
+        assert_eq!(plain("two\n\tlines").as_deref(), Some("two lines"));
+        for nothing in ["", "  \n", "\u{1b}[31m\u{1b}[0m", "\u{1b}", "\u{1b}["] {
+            assert_eq!(plain(nothing), None, "{nothing:?}");
+        }
+        let long = plain(&"x".repeat(5_000)).unwrap();
+        assert_eq!(long.chars().count(), STATUS_CHARS + 1);
+    }
 
     #[test]
     fn stats_and_bridge_report_parse() {

@@ -389,6 +389,7 @@ chat-resets-in = { $time }后重置
 # { $limit } is one of the "limit" texts below: "weekly limit".
 chat-limit-used = { $limit }已用 { $percent }%
 chat-last-answer = 最后一条回答
+chat-extension-statuses = 来自扩展
 chat-speed = 速度
 chat-written = 输出
 chat-this-session = 本会话

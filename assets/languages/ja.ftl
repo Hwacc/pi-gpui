@@ -403,6 +403,7 @@ chat-resets-in = あと { $time } でリセット
 # { $limit } は下の「limit」テキストの1つ: 「週間制限」。
 chat-limit-used = { $limit } の { $percent }%
 chat-last-answer = 最後の回答
+chat-extension-statuses = 拡張機能から
 chat-speed = 速度
 chat-written = 書き出し
 chat-this-session = このセッション

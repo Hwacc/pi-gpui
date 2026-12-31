@@ -903,6 +903,18 @@ impl ChatView {
             sections.push(section(children).into_any_element());
         }
 
+        // What extensions say in the footer of pi's terminal, as they say it.
+        if !self.extension_statuses.is_empty() {
+            let mut children = vec![title(t!("chat-extension-statuses"))];
+            children.extend(self.extension_statuses.values().map(|status| {
+                Label::new(status.clone())
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .into_any_element()
+            }));
+            sections.push(section(children).into_any_element());
+        }
+
         // The last answer written while the session is open.
         if let Some(speed) = self.last_speed {
             sections.push(

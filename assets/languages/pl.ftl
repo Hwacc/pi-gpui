@@ -418,6 +418,7 @@ chat-resets-in = do resetu: { $time }
 # { $limit } is one of the "limit" texts below: "weekly limit".
 chat-limit-used = { $percent }%, { $limit }
 chat-last-answer = Ostatnia odpowiedź
+chat-extension-statuses = Od rozszerzeń
 chat-speed = Szybkość
 chat-written = Napisano
 chat-this-session = Ta sesja

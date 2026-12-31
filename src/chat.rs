@@ -852,6 +852,8 @@ pub struct ChatView {
     reported_limits: Option<usage::Reported>,
     /// Sections extensions add to the usage popover, by their status key.
     usage_sections: BTreeMap<String, usage::Section>,
+    /// Statuses that extensions set for pi's footer, by their keys.
+    extension_statuses: BTreeMap<String, String>,
     /// Background tasks by the extension that reports them.
     task_lists: BTreeMap<String, crate::tasks::TaskList>,
     task_orders: Vec<tasks::TaskOrder>,
@@ -1109,6 +1111,7 @@ impl ChatView {
             usage_extra: None,
             reported_limits: None,
             usage_sections: BTreeMap::new(),
+            extension_statuses: BTreeMap::new(),
             task_lists: BTreeMap::new(),
             task_orders: Vec::new(),
             task_message: None,
@@ -1519,6 +1522,7 @@ impl ChatView {
         self.last_speed = None;
         // The new pi may not have the extension that added them.
         self.usage_sections.clear();
+        self.extension_statuses.clear();
         self.forget_tasks(cx);
         self.task_viewer = None;
         self.tree = None;
@@ -3389,6 +3393,7 @@ impl ChatView {
                 self.reloading = Some(id);
                 // Extensions that are still there publish theirs again.
                 self.usage_sections.clear();
+                self.extension_statuses.clear();
                 self.forget_tasks(cx);
             }
             Err(error) => self.push_notice(Tone::Error, error),
@@ -4255,6 +4260,12 @@ impl ChatView {
                     match text.and_then(usage::Section::parse) {
                         Some(section) => self.usage_sections.insert(key.to_string(), section),
                         None => self.usage_sections.remove(key),
+                    };
+                } else if !key.starts_with(usage::OWN_KEYS) {
+                    let text = record["statusText"].as_str();
+                    match text.and_then(usage::plain_status) {
+                        Some(text) => self.extension_statuses.insert(key.to_string(), text),
+                        None => self.extension_statuses.remove(key),
                     };
                 } else if let Some(source) = key.strip_prefix(crate::tasks::STATUS_KEY) {
                     self.apply_tasks(source, record["statusText"].as_str(), changed, cx);

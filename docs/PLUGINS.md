@@ -182,6 +182,8 @@ After `pi-gpui:section:` comes a name of your own, so sections of several plugin
 
 In a terminal pi shows such a status as text, so report only when `ctx.mode === "rpc"`. The [Usage limits plugin](../examples/plugins/usage-limits) does this for Claude, ChatGPT and OpenRouter.
 
+A status under any other key, the text pi's terminal shows in its footer, is in the popover under "From extensions". Colors are left out. `ctx.ui.setFooter()` draws for a terminal, and pi drops it in RPC mode.
+
 ### Background tasks
 
 Work that goes on next to the answer, such as other agents, can be shown as tasks. A pi extension reports them:
