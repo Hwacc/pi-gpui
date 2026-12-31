@@ -26,7 +26,7 @@ enum Leading {
 
 /// One row of a [`PopupMenu`]. A row with neither `icon` nor `check` starts its
 /// label at the same place as a row with one, because the slots are absent.
-pub struct Row {
+pub struct PopupMenuRow {
     id: ElementId,
     leading: Leading,
     label: SharedString,
@@ -36,7 +36,7 @@ pub struct Row {
     on_click: ClickHandler,
 }
 
-impl Row {
+impl PopupMenuRow {
     pub fn new(
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
@@ -85,7 +85,7 @@ impl Row {
 }
 
 enum Entry {
-    Item(Row),
+    Item(PopupMenuRow),
     Section(SharedString),
     Separator,
 }
@@ -143,7 +143,7 @@ impl PopupMenu {
         label: impl Into<SharedString>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.row(Row::new(id, label, on_click).icon(icon))
+        self.row(PopupMenuRow::new(id, label, on_click).icon(icon))
     }
 
     /// A row whose icon and label take `color`, e.g. a destructive action.
@@ -155,15 +155,15 @@ impl PopupMenu {
         color: Color,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.row(Row::new(id, label, on_click).icon(icon).color(color))
+        self.row(PopupMenuRow::new(id, label, on_click).icon(icon).color(color))
     }
 
-    pub fn row(mut self, row: Row) -> Self {
+    pub fn row(mut self, row: PopupMenuRow) -> Self {
         self.entries.push(Entry::Item(row));
         self
     }
 
-    pub fn rows(mut self, rows: impl IntoIterator<Item = Row>) -> Self {
+    pub fn rows(mut self, rows: impl IntoIterator<Item = PopupMenuRow>) -> Self {
         self.entries
             .extend(rows.into_iter().map(Entry::Item));
         self
@@ -222,7 +222,7 @@ impl RenderOnce for PopupMenu {
                                         .color(Color::Placeholder),
                                 )
                                 .into_any_element(),
-                            Entry::Item(Row {
+                            Entry::Item(PopupMenuRow {
                                 id,
                                 leading,
                                 label,
