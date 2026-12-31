@@ -78,6 +78,7 @@ titlebar-close = Schließen
 panel-projects = Projekte
 panel-files = Dateien
 panel-changes = Änderungen
+panel-tasks = Aufgaben
 
 ## Tabs and the sidebar
 
@@ -1068,4 +1069,37 @@ terminal-add-to-message = Zur Nachricht hinzufügen
 terminal-needs-session = Öffne zuerst eine Sitzung. Der Text kommt in ihre Nachricht.
 terminal-ended = Die Shell wurde mit Code { $code } beendet.
 terminal-failed = Das Terminal konnte nicht gestartet werden: { $error }
+
+## Background tasks that extensions report
+
+task-pending = wartet
+task-running = läuft
+task-paused = pausiert
+task-done = fertig
+task-failed = fehlgeschlagen
+task-stopped = gestoppt
+task-stop = Stoppen
+task-message = Nachricht senden
+task-strip-title = Aufgaben im Hintergrund · { $count }
+task-show-all = Alle zeigen
+task-none = Noch keine Aufgaben.
+task-tool-calls = { $count ->
+    [one] { $count } Aufruf
+   *[other] { $count } Aufrufe
+}
+task-tokens = { $tokens } Tokens
+task-read = Lesen, was sie getan hat
+task-message-placeholder = Was soll sie wissen?
+task-message-to = Nachricht an { $task }
+task-message-too-late = { $task } nimmt keine Nachrichten mehr an ({ $state }). Dein Text ist noch hier.
+task-message-gone = { $task } gibt es nicht mehr. Dein Text ist noch hier.
+task-message-close = Schließen, ohne zu senden
+task-message-send = Senden
+task-reading = Sitzung wird gelesen…
+task-open-session = Sitzung öffnen
+task-copy = Alles kopieren
+task-session-none = Noch nichts zu lesen.
+task-session-outside = Diese Datei gehört nicht zu dieser Sitzung und wird deshalb nicht gezeigt.
+task-session-unreadable = Die Sitzung ist nicht lesbar: { $error }
+
 terminal-find-placeholder = In diesem Terminal suchen…

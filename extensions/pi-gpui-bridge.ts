@@ -15,6 +15,10 @@
  * 3. `/reload` as in pi's terminal: the app sends `/pi-gpui-reload` as a
  *    prompt, and pi answers "handled" once settings, extensions, skills,
  *    prompt templates and context files are loaded again.
+ * 4. What the person wants from a background task: the app sends
+ *    `/pi-gpui-task {"source", "task", "action", "text"}` as a prompt, and the
+ *    extension that reported the task gets it as the event
+ *    `pi-gpui:task-action`. See "Background tasks" in docs/PLUGINS.md.
  */
 const STATUS_KEY = "pi-gpui:usage";
 
@@ -37,6 +41,29 @@ export default function (pi: any) {
 		description: "Internal: used by Pi GPUI to reload pi's resources",
 		handler: async (_args: string, ctx: any) => {
 			await ctx.reload();
+		},
+	});
+
+	pi.registerCommand("pi-gpui-task", {
+		description: "Internal: used by Pi GPUI to stop background tasks and send them messages",
+		handler: async (args: string, ctx: any) => {
+			let answer: unknown;
+			let taken = false;
+			try {
+				pi.events.emit("pi-gpui:task-action", {
+					...JSON.parse(args),
+					// Called at once by the extension that has the task, with a
+					// promise that fails with the reason when it cannot be done.
+					respond: (done: unknown) => {
+						taken = true;
+						answer = done;
+					},
+				});
+				if (!taken) throw new Error("No extension takes orders for this task.");
+				await answer;
+			} catch (error) {
+				ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
+			}
 		},
 	});
 

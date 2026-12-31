@@ -46,6 +46,7 @@ mod settings;
 mod setups;
 #[cfg(not(target_os = "macos"))]
 mod single_instance;
+mod tasks;
 mod terminal;
 mod text_input;
 mod ui;

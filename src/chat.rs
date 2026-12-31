@@ -11,6 +11,8 @@ mod plugin_prompt;
 mod plugin_view;
 mod remote;
 mod slash;
+mod task_viewer;
+mod tasks;
 mod tree;
 mod usage;
 
@@ -87,6 +89,8 @@ actions!(
         FindPrevious,
         CloseFind,
         JumpToLatest,
+        TaskMessageClose,
+        TaskViewerClose,
     ]
 );
 
@@ -168,6 +172,8 @@ pub fn bind_keys(cx: &mut App) {
         ),
         KeyBinding::new("escape", TreeClose, Some(TREE_CONTEXT)),
         KeyBinding::new("escape", LogClose, Some(log_viewer::LOG_CONTEXT)),
+        KeyBinding::new("escape", TaskViewerClose, Some(task_viewer::VIEWER_CONTEXT)),
+        KeyBinding::new("escape", TaskMessageClose, Some(tasks::MESSAGE_CONTEXT)),
         KeyBinding::new("up", SlashUp, Some(SLASH_CONTEXT)),
         KeyBinding::new("down", SlashDown, Some(SLASH_CONTEXT)),
         KeyBinding::new("tab", SlashComplete, Some(SLASH_CONTEXT)),
@@ -367,6 +373,10 @@ pub enum ChatEvent {
     OpenFile { path: PathBuf, line: Option<u32> },
     /// The clicked file is not on disk.
     FileMissing(PathBuf),
+    /// What extensions report about background tasks changed.
+    TasksChanged,
+    /// The panel with all background tasks is wanted.
+    ShowTasks,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -842,6 +852,13 @@ pub struct ChatView {
     reported_limits: Option<usage::Reported>,
     /// Sections extensions add to the usage popover, by their status key.
     usage_sections: BTreeMap<String, usage::Section>,
+    /// Background tasks by the extension that reports them.
+    task_lists: BTreeMap<String, crate::tasks::TaskList>,
+    task_orders: Vec<tasks::TaskOrder>,
+    task_message: Option<tasks::TaskMessage>,
+    task_viewer: Option<task_viewer::TaskViewer>,
+    /// This pi has the command that takes orders for tasks.
+    can_order_tasks: bool,
     /// Free tokens below which pi compacts, `None` when auto-compaction is off.
     compaction_reserve: Option<u64>,
     _reserve_task: Task<()>,
@@ -1000,6 +1017,9 @@ impl ChatView {
                 if let Some(viewer) = &this.log_viewer {
                     viewer.remeasure();
                 }
+                if let Some(viewer) = &this.task_viewer {
+                    viewer.remeasure();
+                }
                 cx.notify();
             }),
             cx.observe_global::<crate::ui::Theme>(|this, cx| {
@@ -1089,6 +1109,11 @@ impl ChatView {
             usage_extra: None,
             reported_limits: None,
             usage_sections: BTreeMap::new(),
+            task_lists: BTreeMap::new(),
+            task_orders: Vec::new(),
+            task_message: None,
+            task_viewer: None,
+            can_order_tasks: false,
             compaction_reserve: None,
             _reserve_task: Task::ready(()),
             usage_open: false,
@@ -1489,10 +1514,13 @@ impl ChatView {
         self.navigating = None;
         self.reloading = None;
         self.can_reload = false;
+        self.can_order_tasks = false;
         self.answer_clock = None;
         self.last_speed = None;
         // The new pi may not have the extension that added them.
         self.usage_sections.clear();
+        self.forget_tasks(cx);
+        self.task_viewer = None;
         self.tree = None;
         self.log_viewer = None;
         self.model_picker = None;
@@ -1960,7 +1988,8 @@ impl ChatView {
             let composer = self.composer.read(cx);
             composer.cursor() != Some(composer.text().len())
         };
-        let covered = self.tree.is_some() || self.log_viewer.is_some();
+        let covered =
+            self.tree.is_some() || self.log_viewer.is_some() || self.task_viewer.is_some();
         if (writing || self.focus_handle.is_focused(window))
             && !moves_cursor
             && !covered
@@ -2420,6 +2449,10 @@ impl ChatView {
             return;
         }
         let command = record["command"].as_str().unwrap_or("?");
+        if self.finish_task_order(record["id"].as_str()) {
+            cx.notify();
+            return;
+        }
         // Only "started" leads to agent_start; anything else ends the wait here.
         if command == "prompt" && record["data"]["disposition"] != "started" {
             self.pending_prompt = false;
@@ -2516,6 +2549,10 @@ impl ChatView {
                 // Notices that arrived during startup stay after the history.
                 let rules = self.plugins.read(cx).session_link_rules().to_vec();
                 let (mut rows, tool_rows) = history_rows(messages, &rules, &self.workspace);
+                // A call that started meanwhile goes behind the history, too.
+                for row in self.tool_rows.values_mut() {
+                    *row += rows.len();
+                }
                 rows.append(&mut self.rows);
                 self.rows = rows;
                 if std::mem::take(&mut self.continues_after_gap) && was_cut_off(messages) {
@@ -2524,6 +2561,8 @@ impl ChatView {
                 if std::mem::take(&mut self.catching_up) {
                     self.tool_rows = tool_rows;
                     self.apply_held(messages, cx);
+                } else {
+                    self.tool_rows.extend(tool_rows);
                 }
                 self.needs_list_reset = true;
                 self.history_loaded = true;
@@ -2592,11 +2631,12 @@ impl ChatView {
                 self.push_notice(Tone::Info, t!("chat-reloaded"));
             }
             "get_commands" => {
-                self.can_reload = data["commands"].as_array().is_some_and(|commands| {
-                    commands
-                        .iter()
-                        .any(|command| command["name"].as_str() == Some(pi::RELOAD_COMMAND))
-                });
+                let has_command = |name: &str| {
+                    let mut commands = data["commands"].as_array().into_iter().flatten();
+                    commands.any(|command| command["name"].as_str() == Some(name))
+                };
+                self.can_reload = has_command(pi::RELOAD_COMMAND);
+                self.can_order_tasks = has_command(pi::TASK_COMMAND);
                 self.slash_commands = slash::builtin();
                 self.slash_commands
                     .extend(slash::from_pi(data, &self.workspace));
@@ -3349,6 +3389,7 @@ impl ChatView {
                 self.reloading = Some(id);
                 // Extensions that are still there publish theirs again.
                 self.usage_sections.clear();
+                self.forget_tasks(cx);
             }
             Err(error) => self.push_notice(Tone::Error, error),
         }
@@ -4215,6 +4256,8 @@ impl ChatView {
                         Some(section) => self.usage_sections.insert(key.to_string(), section),
                         None => self.usage_sections.remove(key),
                     };
+                } else if let Some(source) = key.strip_prefix(crate::tasks::STATUS_KEY) {
+                    self.apply_tasks(source, record["statusText"].as_str(), changed, cx);
                 }
             }
             // Other statuses, setWidget, setTitle: no UI for them yet.
@@ -4242,6 +4285,7 @@ impl ChatView {
         self.close_dialog(dialog::DialogState::Closed, changed, cx);
         self.queued_dialog_answer = None;
         self.fail_plugin_calls(cx);
+        self.forget_tasks(cx);
         let stderr_tail = stderr_tail.trim();
         let text = match status {
             // Another machine: nobody saw how pi ended, the reason says it all.
@@ -4837,6 +4881,7 @@ impl ChatView {
                                 }),
                         )
                     })
+                    .children(self.render_row_tasks(index, cx))
                     .children(session_links)
                     .children(plugin_prompt)
                     .children(plugin_view)
@@ -5737,6 +5782,8 @@ impl ChatView {
                     .gap(px(6.))
                     .child(activity_line)
                     .children(self.render_queue(cx))
+                    .children(self.render_task_strip(cx))
+                    .children(self.render_task_message(cx))
                     .child(
                         v_flex()
                             .relative()
@@ -5943,7 +5990,8 @@ impl Render for ChatView {
             || self.reloading.is_some()
             || self.forking.is_some()
             || self.tree.as_ref().is_some_and(|view| view.lines.is_none())
-            || self.mention_loading_visible(cx);
+            || self.mention_loading_visible(cx)
+            || self.live_tasks() > 0;
         self.animation.set_active(animating, cx);
         // The picker scrolled to its highlight during this render's layout.
         if let Some(picker) = &mut self.model_picker {
@@ -5958,6 +6006,7 @@ impl Render for ChatView {
         }
         let tree_overlay = self.tree.as_ref().map(|view| self.render_tree(view, cx));
         let log_overlay = self.render_log_viewer(cx);
+        let task_overlay = self.render_task_viewer(cx);
 
         let key_context = if self.dialog_takes_keys() {
             format!("{KEY_CONTEXT} {}", dialog::DIALOG_CONTEXT)
@@ -6025,6 +6074,7 @@ impl Render for ChatView {
             .child(self.render_composer(window, cx))
             .children(tree_overlay)
             .children(log_overlay)
+            .children(task_overlay)
     }
 }
 

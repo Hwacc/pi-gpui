@@ -89,6 +89,7 @@ titlebar-close = Close
 panel-projects = Projects
 panel-files = Files
 panel-changes = Changes
+panel-tasks = Tasks
 
 ## Tabs and the sidebar
 
@@ -1079,4 +1080,37 @@ terminal-add-to-message = Add to message
 terminal-needs-session = Open a session first. The text goes into its message.
 terminal-ended = The shell ended with code { $code }.
 terminal-failed = Could not start the terminal: { $error }
+
+## Background tasks that extensions report
+
+task-pending = waiting
+task-running = running
+task-paused = paused
+task-done = done
+task-failed = failed
+task-stopped = stopped
+task-stop = Stop
+task-message = Send a message
+task-strip-title = Background tasks · { $count }
+task-show-all = Show all
+task-none = No tasks yet.
+task-tool-calls = { $count ->
+    [one] { $count } tool call
+   *[other] { $count } tool calls
+}
+task-tokens = { $tokens } tokens
+task-read = Read what it did
+task-message-placeholder = What should it know?
+task-message-to = Message to { $task }
+task-message-too-late = { $task } takes no more messages ({ $state }). Your text is still here.
+task-message-gone = { $task } is not there any more. Your text is still here.
+task-message-close = Close without sending
+task-message-send = Send
+task-reading = Reading the session…
+task-open-session = Open the session
+task-copy = Copy everything
+task-session-none = Nothing to read yet.
+task-session-outside = This file is not one of this session’s, so it is not shown.
+task-session-unreadable = The session cannot be read: { $error }
+
 terminal-find-placeholder = Find in this terminal…

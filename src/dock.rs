@@ -11,16 +11,24 @@ pub enum PanelKind {
     Sessions,
     Files,
     Diff,
+    /// Only there while an extension reports background tasks.
+    Tasks,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 3] = [PanelKind::Sessions, PanelKind::Files, PanelKind::Diff];
+    pub const ALL: [PanelKind; 4] = [
+        PanelKind::Sessions,
+        PanelKind::Files,
+        PanelKind::Diff,
+        PanelKind::Tasks,
+    ];
 
     fn key(self) -> &'static str {
         match self {
             PanelKind::Sessions => "sessions",
             PanelKind::Files => "files",
             PanelKind::Diff => "diff",
+            PanelKind::Tasks => "tasks",
         }
     }
 
@@ -33,6 +41,7 @@ impl PanelKind {
             PanelKind::Sessions => t!("panel-projects"),
             PanelKind::Files => t!("panel-files"),
             PanelKind::Diff => t!("panel-changes"),
+            PanelKind::Tasks => t!("panel-tasks"),
         }
     }
 
@@ -41,6 +50,7 @@ impl PanelKind {
             PanelKind::Sessions => IconName::Message,
             PanelKind::Files => IconName::Folder,
             PanelKind::Diff => IconName::Diff,
+            PanelKind::Tasks => IconName::Fork,
         }
     }
 }
@@ -90,10 +100,6 @@ pub struct Dock {
 
 impl Dock {
     /// Open and holding something to show.
-    pub fn is_shown(&self) -> bool {
-        self.open && self.active.is_some()
-    }
-
     fn fix_active(&mut self) {
         if !self.active.is_some_and(|kind| self.panels.contains(&kind)) {
             self.active = self.panels.first().copied();
@@ -104,6 +110,8 @@ impl Dock {
 pub struct Docks {
     pub left: Dock,
     pub right: Dock,
+    /// Whether there is anything the Tasks panel could show. Not saved.
+    pub has_tasks: bool,
 }
 
 impl Default for Docks {
@@ -118,11 +126,12 @@ impl Default for Docks {
                 width: 272.,
             },
             right: Dock {
-                panels: vec![PanelKind::Files, PanelKind::Diff],
+                panels: vec![PanelKind::Files, PanelKind::Diff, PanelKind::Tasks],
                 active: Some(PanelKind::Files),
                 open: false,
                 width: 360.,
             },
+            has_tasks: false,
         }
     }
 }
@@ -151,8 +160,29 @@ impl Docks {
     }
 
     pub fn is_visible(&self, kind: PanelKind) -> bool {
-        let dock = self.dock(self.side_of(kind));
-        dock.open && dock.active == Some(kind)
+        self.shown(self.side_of(kind)) == Some(kind)
+    }
+
+    /// The panels a side has now.
+    pub fn panels(&self, side: DockSide) -> Vec<PanelKind> {
+        let panels = self.dock(side).panels.iter().copied();
+        panels
+            .filter(|kind| self.has_tasks || *kind != PanelKind::Tasks)
+            .collect()
+    }
+
+    /// The panel in front, also when its side is closed.
+    pub fn active(&self, side: DockSide) -> Option<PanelKind> {
+        let panels = self.panels(side);
+        let active = self.dock(side).active;
+        active
+            .filter(|kind| panels.contains(kind))
+            .or(panels.first().copied())
+    }
+
+    /// The panel on screen.
+    pub fn shown(&self, side: DockSide) -> Option<PanelKind> {
+        self.active(side).filter(|_| self.dock(side).open)
     }
 
     /// Opens the panel's dock with the panel in front.
@@ -240,7 +270,12 @@ mod tests {
         assert_eq!(restored.left.active, None);
         assert_eq!(
             restored.right.panels,
-            vec![PanelKind::Files, PanelKind::Diff, PanelKind::Sessions]
+            vec![
+                PanelKind::Files,
+                PanelKind::Diff,
+                PanelKind::Tasks,
+                PanelKind::Sessions
+            ]
         );
         assert_eq!(restored.right.active, Some(PanelKind::Sessions));
         assert_eq!(restored.right.width, 400.);
@@ -258,7 +293,7 @@ mod tests {
             vec![PanelKind::Files, PanelKind::Sessions]
         );
         assert_eq!(docks.left.active, Some(PanelKind::Files));
-        assert_eq!(docks.right.panels, vec![PanelKind::Diff]);
+        assert_eq!(docks.right.panels, vec![PanelKind::Diff, PanelKind::Tasks]);
         assert_eq!(docks.right.active, Some(PanelKind::Diff));
     }
 
@@ -266,9 +301,31 @@ mod tests {
     fn moving_the_last_panel_empties_the_dock() {
         let mut docks = Docks::default();
         docks.move_panel(PanelKind::Sessions, DockSide::Right);
-        assert!(!docks.left.is_shown());
+        assert_eq!(docks.shown(DockSide::Left), None);
         assert!(docks.is_visible(PanelKind::Sessions));
         docks.move_panel(PanelKind::Sessions, DockSide::Left);
         assert_eq!(docks.right.active, Some(PanelKind::Files));
+    }
+
+    #[test]
+    fn the_tasks_panel_is_there_only_with_tasks() {
+        let mut docks = Docks::default();
+        let right = DockSide::Right;
+        assert_eq!(docks.panels(right), [PanelKind::Files, PanelKind::Diff]);
+        docks.has_tasks = true;
+        docks.show(PanelKind::Tasks);
+        assert_eq!(docks.shown(right), Some(PanelKind::Tasks));
+        // Without tasks another panel takes the room, until there are some.
+        docks.has_tasks = false;
+        assert_eq!(docks.shown(right), Some(PanelKind::Files));
+        assert!(!docks.is_visible(PanelKind::Tasks));
+        docks.has_tasks = true;
+        assert!(docks.is_visible(PanelKind::Tasks));
+        // Alone on its side it leaves none.
+        docks.move_panel(PanelKind::Sessions, right);
+        docks.move_panel(PanelKind::Tasks, DockSide::Left);
+        docks.has_tasks = false;
+        assert_eq!(docks.shown(DockSide::Left), None);
+        assert!(docks.panels(DockSide::Left).is_empty());
     }
 }

@@ -78,6 +78,7 @@ titlebar-close = 关闭
 panel-projects = 项目
 panel-files = 文件
 panel-changes = 更改
+panel-tasks = 任务
 
 ## Tabs and the sidebar
 
@@ -997,4 +998,36 @@ terminal-add-to-message = 添加到消息
 terminal-needs-session = 请先打开一个会话，文本会放入它的消息中。
 terminal-ended = Shell 已退出，代码为 { $code }。
 terminal-failed = 无法启动终端：{ $error }
+
+## Background tasks that extensions report
+
+task-pending = 等待中
+task-running = 运行中
+task-paused = 已暂停
+task-done = 已完成
+task-failed = 失败
+task-stopped = 已停止
+task-stop = 停止
+task-message = 发送消息
+task-strip-title = 后台任务 · { $count }
+task-show-all = 显示全部
+task-none = 还没有任务。
+task-tool-calls = { $count ->
+   *[other] { $count } 次工具调用
+}
+task-tokens = { $tokens } 个 token
+task-read = 查看它做了什么
+task-message-placeholder = 想告诉它什么？
+task-message-to = 发给 { $task } 的消息
+task-message-too-late = { $task } 不再接收消息（{ $state }）。你输入的内容仍保留在这里。
+task-message-gone = { $task } 已不存在。你输入的内容仍保留在这里。
+task-message-close = 关闭但不发送
+task-message-send = 发送
+task-reading = 正在读取会话…
+task-open-session = 打开会话
+task-copy = 全部复制
+task-session-none = 还没有可读的内容。
+task-session-outside = 该文件不属于此会话，因此不会显示。
+task-session-unreadable = 无法读取会话：{ $error }
+
 terminal-find-placeholder = 在此终端中查找…

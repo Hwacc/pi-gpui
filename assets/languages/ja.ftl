@@ -80,6 +80,7 @@ titlebar-close = 閉じる
 panel-projects = プロジェクト
 panel-files = ファイル
 panel-changes = 変更
+panel-tasks = タスク
 
 ## タブとサイドバー
 
@@ -1043,4 +1044,36 @@ terminal-add-to-message = メッセージに追加
 terminal-needs-session = 先にセッションを開いてください。テキストはそのメッセージに入ります。
 terminal-ended = シェルがコード { $code } で終了しました。
 terminal-failed = ターミナルを起動できませんでした: { $error }
+
+## Background tasks that extensions report
+
+task-pending = 待機中
+task-running = 実行中
+task-paused = 一時停止中
+task-done = 完了
+task-failed = 失敗
+task-stopped = 停止済み
+task-stop = 停止
+task-message = メッセージを送る
+task-strip-title = バックグラウンドタスク · { $count }
+task-show-all = すべて表示
+task-none = タスクはまだありません。
+task-tool-calls = { $count ->
+   *[other] ツール呼び出し { $count } 回
+}
+task-tokens = { $tokens } トークン
+task-read = 実行内容を読む
+task-message-placeholder = 伝えたいことは？
+task-message-to = { $task } へのメッセージ
+task-message-too-late = { $task } はもうメッセージを受け付けません（{ $state }）。入力した文章はそのまま残っています。
+task-message-gone = { $task } はもうありません。入力した文章はそのまま残っています。
+task-message-close = 送らずに閉じる
+task-message-send = 送信
+task-reading = セッションを読み込み中…
+task-open-session = セッションを開く
+task-copy = すべてコピー
+task-session-none = 読むものはまだありません。
+task-session-outside = このファイルはこのセッションのものではないため、表示しません。
+task-session-unreadable = セッションを読み込めません：{ $error }
+
 terminal-find-placeholder = このターミナル内を検索…

@@ -2838,7 +2838,8 @@ impl HubView {
                 self.report_session_state(&chat, cx);
                 cx.notify();
             }
-            ChatEvent::UsageChanged => cx.notify(),
+            ChatEvent::UsageChanged | ChatEvent::TasksChanged => cx.notify(),
+            ChatEvent::ShowTasks => self.show_panel(PanelKind::Tasks, cx),
             ChatEvent::Login { provider } => {
                 // The accounts of the agent folder this chat's pi uses.
                 let key = self.setup_key(chat.read(cx).workspace(), cx);
@@ -3042,6 +3043,10 @@ impl HubView {
             || !self.reloading.is_empty()
             || self.opening_session.is_some()
             || self.plugins.read(cx).has_busy_status()
+            || self.docks.is_visible(PanelKind::Tasks)
+                && active_chat
+                    .as_ref()
+                    .is_some_and(|chat| chat.read(cx).live_tasks() > 0)
             || self.workspaces.iter().any(|entry| {
                 entry.refreshing
                     || entry.chats.iter().any(|chat| {
@@ -3101,13 +3106,11 @@ impl HubView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let dock = self.docks.dock(side);
-        if !dock.is_shown() {
-            return None;
-        }
-        let active = dock.active?;
+        let active = self.docks.shown(side)?;
         let colors = cx.theme().colors.clone();
         let content = match active {
             PanelKind::Sessions => self.render_sessions_panel(cx),
+            PanelKind::Tasks => self.render_tasks_panel(cx),
             PanelKind::Files => AnyView::from(self.files_panel.clone())
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
@@ -3242,7 +3245,11 @@ impl HubView {
 
     fn shown_dock_width(&self, side: DockSide) -> f32 {
         let dock = self.docks.dock(side);
-        if dock.is_shown() { dock.width } else { 0. }
+        if self.docks.shown(side).is_some() {
+            dock.width
+        } else {
+            0.
+        }
     }
 
     /// One half of the main area: its tabs and the one on screen. `None` for
@@ -3717,14 +3724,17 @@ impl HubView {
     /// Right-click a tab or the title to move the panel.
     fn render_dock_header(&self, side: DockSide, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors.clone();
-        let dock = self.docks.dock(side);
-        let active = dock.active;
-        let tabbed = dock.panels.len() > 1;
+        let panels = self.docks.panels(side);
+        let active = self.docks.active(side);
+        let tabbed = panels.len() > 1;
+        let live_tasks = self
+            .active_chat()
+            .map_or(0, |chat| chat.read(cx).live_tasks());
         let title =
             if tabbed {
                 h_flex()
                     .gap(px(2.))
-                    .children(dock.panels.iter().map(|&kind| {
+                    .children(panels.into_iter().map(|kind| {
                         let selected = active == Some(kind);
                         h_flex()
                             .id(ElementId::Name(format!("dock-tab:{kind:?}").into()))
@@ -3757,6 +3767,13 @@ impl HubView {
                                     Label::new(kind.title())
                                         .size(LabelSize::Small)
                                         .weight(FontWeight::MEDIUM),
+                                )
+                            })
+                            .when(kind == PanelKind::Tasks && live_tasks > 0, |this| {
+                                this.child(
+                                    Label::new(live_tasks.to_string())
+                                        .size(LabelSize::XSmall)
+                                        .color(Color::Accent),
                                 )
                             })
                     }))
@@ -3912,11 +3929,10 @@ impl HubView {
     }
 
     fn set_dock_open(&mut self, side: DockSide, open: bool, cx: &mut Context<Self>) {
-        let dock = self.docks.dock_mut(side);
-        if dock.panels.is_empty() || dock.open == open {
+        if self.docks.panels(side).is_empty() || self.docks.dock(side).open == open {
             return;
         }
-        dock.open = open;
+        self.docks.dock_mut(side).open = open;
         if open {
             self.refresh_visible_panels(cx);
         } else {
@@ -3961,9 +3977,17 @@ impl HubView {
         match kind {
             PanelKind::Files => self.refresh_files(cx),
             PanelKind::Diff => self.refresh_diff(cx),
-            PanelKind::Sessions => {}
+            PanelKind::Sessions | PanelKind::Tasks => {}
         }
         cx.notify();
+    }
+
+    /// The background tasks of the session in view.
+    fn render_tasks_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        match self.active_chat() {
+            Some(chat) => chat.update(cx, |chat, cx| chat.render_task_panel(cx)),
+            None => div().into_any_element(),
+        }
     }
 
     /// Follows the active session's project; reads the disk only while visible.
@@ -7233,7 +7257,7 @@ impl HubView {
     /// Title bar button for a dock, hidden while the dock holds no panels.
     fn render_dock_toggle(&self, side: DockSide, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dock = self.docks.dock(side);
-        if dock.panels.is_empty() {
+        if self.docks.panels(side).is_empty() {
             return None;
         }
         let (id, icon, title, keys) = match side {
@@ -7347,6 +7371,10 @@ impl Focusable for HubView {
 
 impl Render for HubView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.docks.has_tasks = self
+            .open_chats()
+            .iter()
+            .any(|chat| chat.read(cx).has_task_source());
         let corners = crate::window_frame::content_corners(window);
         let viewport_width = f32::from(window.viewport_size().width);
         let diff_width = self.docks.dock(self.docks.side_of(PanelKind::Diff)).width;

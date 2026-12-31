@@ -78,6 +78,7 @@ titlebar-close = Закрити
 panel-projects = Проєкти
 panel-files = Файли
 panel-changes = Зміни
+panel-tasks = Завдання
 
 ## Tabs and the sidebar
 
@@ -1081,4 +1082,38 @@ terminal-add-to-message = Додати до повідомлення
 terminal-needs-session = Спершу відкрийте сесію. Текст потрапить до її повідомлення.
 terminal-ended = Оболонка завершилася з кодом { $code }.
 terminal-failed = Не вдалося запустити термінал: { $error }
+
+## Background tasks that extensions report
+
+task-pending = чекає
+task-running = працює
+task-paused = на паузі
+task-done = готово
+task-failed = не вдалося
+task-stopped = зупинено
+task-stop = Зупинити
+task-message = Надіслати повідомлення
+task-strip-title = Фонові завдання · { $count }
+task-show-all = Показати всі
+task-none = Завдань поки немає.
+task-tool-calls = { $count ->
+    [one] { $count } виклик
+    [few] { $count } виклики
+   *[many] { $count } викликів
+}
+task-tokens = токенів: { $tokens }
+task-read = Прочитати, що було зроблено
+task-message-placeholder = Що йому потрібно знати?
+task-message-to = Повідомлення для { $task }
+task-message-too-late = { $task } більше не приймає повідомлень ({ $state }). Текст лишився тут.
+task-message-gone = Завдання { $task } вже немає. Текст лишився тут.
+task-message-close = Закрити без надсилання
+task-message-send = Надіслати
+task-reading = Читаю сесію…
+task-open-session = Відкрити сесію
+task-copy = Скопіювати все
+task-session-none = Поки нема чого читати.
+task-session-outside = Цей файл не належить до поточної сесії, тому він не показаний.
+task-session-unreadable = Не вдалося прочитати сесію: { $error }
+
 terminal-find-placeholder = Знайти в цьому терміналі…
