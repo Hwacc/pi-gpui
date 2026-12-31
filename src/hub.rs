@@ -32,12 +32,14 @@ use crate::plugins::{
     RunPluginCommand, SettingKind,
 };
 use crate::remote_path;
+use crate::session_refs::{self, KnownSessions, SessionRef};
 use crate::sessions::{self, SessionSummary};
 use crate::settings::{
     self, AutoUpdate, BuiltinTheme, FileTabsPlacement, SendKey, Settings, StatusBar, ThemeChoice,
     ThemeMode,
 };
 use crate::setups::{self, PiSetup, SetupKey};
+use crate::terminal::{TerminalEvent, TerminalView};
 use crate::text_input::TextInput;
 use crate::ui::AnimationTicker;
 use crate::ui::pi_gui_theme;
@@ -49,6 +51,7 @@ actions!(
     [
         AddWorkspace,
         NewChat,
+        NewTerminal,
         CloseChat,
         ToggleDetails,
         CancelRename,
@@ -79,9 +82,11 @@ mod machine_panel;
 mod remote_setups;
 mod search;
 mod setups_page;
+mod splits;
 mod status_bar;
 
 pub(crate) use search::thousands;
+use splits::{Split, Splits};
 
 /// ⌘1…⌘9: the n-th tab (1-based).
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
@@ -97,10 +102,10 @@ const SETTINGS_FIELD_CONTEXT: &str = "SettingsField";
 const WIDE_CONTENT_WIDTH: f32 = 1200.;
 /// Height of the strip of open session tabs above the chat.
 const TAB_BAR_HEIGHT: f32 = 34.;
-/// The file pane's limits, in pixels. With nothing dragged it takes half the
-/// room beside the docks; the main column keeps at least `MAIN_MIN_WIDTH`.
-const FILE_PANE_MIN_WIDTH: f32 = 260.;
-const FILE_PANE_MAX_WIDTH: f32 = 1200.;
+/// The second split's limits, in pixels. With nothing dragged it takes half
+/// the room beside the docks; the first keeps at least `MAIN_MIN_WIDTH`.
+const SPLIT_MIN_WIDTH: f32 = 260.;
+const SPLIT_MAX_WIDTH: f32 = 1200.;
 const MAIN_MIN_WIDTH: f32 = 260.;
 const SESSIONS_PER_WORKSPACE: usize = 20;
 /// How long the first sessions wait for plugin manifests to be read.
@@ -165,6 +170,7 @@ pub fn bind_keys(cx: &mut App) {
             ResetTextSize,
             Some(KEY_CONTEXT),
         ),
+        KeyBinding::new("ctrl-`", NewTerminal, Some(KEY_CONTEXT)),
         KeyBinding::new(&crate::keys::binding("cmd-w"), CloseChat, Some(KEY_CONTEXT)),
         KeyBinding::new(
             &crate::keys::binding("cmd-shift-e"),
@@ -279,20 +285,12 @@ enum SessionsState {
     Loaded,
 }
 
-/// The tab on screen in the main area.
-enum ShownTab {
-    Settings,
-    Search,
-    File(PathBuf),
-    Chat(Entity<ChatView>),
-    None,
-}
-
 /// One tab, whatever it shows. Tabs of every kind look and move the same.
 #[derive(Clone, PartialEq, Eq)]
 enum Tab {
     Chat(gpui::EntityId),
     File(PathBuf),
+    Terminal(gpui::EntityId),
     Search,
     Settings,
 }
@@ -302,6 +300,7 @@ impl Tab {
         match self {
             Tab::Chat(id) => format!("{part}:chat:{id}"),
             Tab::File(path) => format!("{part}:file:{}", path.display()),
+            Tab::Terminal(id) => format!("{part}:terminal:{id}"),
             Tab::Search => format!("{part}:search"),
             Tab::Settings => format!("{part}:settings"),
         }
@@ -314,21 +313,27 @@ struct TabFace {
     title: String,
     tooltip: Option<String>,
     marker: AnyElement,
-    is_active: bool,
     close: String,
+}
+
+struct OpenTerminal {
+    view: Entity<TerminalView>,
+    _subscription: Subscription,
 }
 
 struct OpenFile {
     path: PathBuf,
+    /// The project it was opened from; it closes with that one.
+    project: Option<PathBuf>,
     view: Entity<FileView>,
     _subscriptions: [Subscription; 2],
 }
 
-/// What a drag of a divider resizes: one of the docks or the file pane.
+/// What a drag of a divider resizes: one of the docks or the second split.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Resize {
     Dock(DockSide),
-    FilePane,
+    Split,
 }
 
 /// One session line in the sidebar.
@@ -442,7 +447,7 @@ impl Render for DraggedWorkspace {
     }
 }
 
-/// A tab being dragged to reorder it; also its drag preview.
+/// A tab being dragged to another place or split; also its drag preview.
 #[derive(Clone)]
 struct DraggedTab {
     tab: Tab,
@@ -508,7 +513,6 @@ impl WorkspaceEntry {
 
 pub struct HubView {
     workspaces: Vec<WorkspaceEntry>,
-    active_chat: Option<Entity<ChatView>>,
     /// The pi of each setup; the default setup has the key `None`.
     setups: HashMap<SetupKey, SetupState>,
     /// The project that was used last. While no session is in view, the
@@ -522,7 +526,8 @@ pub struct HubView {
     /// Workspace from the command line or an open link, and the session to
     /// open in it (a new one when absent), started once pi is verified.
     pending_open: Option<(PathBuf, Option<PathBuf>)>,
-    focus_active_chat: bool,
+    /// The tab on screen gets the keyboard in the next render.
+    focus_tab: bool,
     /// Mouse went down in the title bar; the next move starts a window drag.
     title_bar_drag_pending: bool,
     /// Hidden from the sidebar by the user (app state, pi's files untouched).
@@ -542,8 +547,6 @@ pub struct HubView {
     /// The Settings tab, once opened: it stays in the tab bar, with its
     /// fields and scroll position, until it is closed.
     settings_page: Option<SettingsPage>,
-    /// The Settings tab is the one on screen.
-    settings_active: bool,
     /// Model providers on the Settings page (logging pi in), once opened.
     providers: Option<login::Providers>,
     /// `/login` asked for the providers; `Some(None)` without a provider.
@@ -554,18 +557,19 @@ pub struct HubView {
     search: Option<search::SearchPage>,
     /// The search has a tab.
     search_tab: bool,
-    /// The search tab is the one on screen, unless Settings is.
-    search_open: bool,
     /// Files opened from the Files panel; each keeps its tab until closed.
     file_tabs: Vec<OpenFile>,
-    /// Files sit in the main tab bar or in a pane of their own.
+    /// Shells in projects; each has a tab until it ends or is closed.
+    terminals: Vec<OpenTerminal>,
+    /// Files open next to the other tabs or in the second split.
     file_tabs_placement: FileTabsPlacement,
-    /// Width the file pane was dragged to, in pixels; `None` splits the room
-    /// beside the docks equally with the main column.
-    file_pane_width: Option<f32>,
-    /// The file tab on screen, if any.
-    active_file: Option<PathBuf>,
-    focus_active_file: bool,
+    /// Which split each tab is in, and which one it shows.
+    splits: Splits<Tab>,
+    /// Around each split, to see which one the keyboard is in.
+    split_focus: [FocusHandle; 2],
+    /// Width the second split was dragged to, in pixels; `None` shares the
+    /// room beside the docks equally.
+    split_width: Option<f32>,
     /// A session opened from search: scroll to this line once it is shown.
     pending_reveal: Option<(PathBuf, String)>,
     docks: Docks,
@@ -762,13 +766,14 @@ impl HubView {
             }),
         ];
         let docks = state_path.as_deref().map(load_docks).unwrap_or_default();
-        let file_pane_width = state_path.as_deref().and_then(load_file_pane_width);
+        let split_width = state_path.as_deref().and_then(load_split_width);
+        let split_focus = Split::ALL.map(|_| cx.focus_handle());
         let diff_panel = cx.new(DiffPanel::new);
         cx.subscribe(
             &diff_panel,
             |this: &mut Self, panel, event: &DiffEvent, cx| match event {
                 DiffEvent::SendReview(prompt) => {
-                    if let Some(chat) = this.active_chat.clone() {
+                    if let Some(chat) = this.active_chat() {
                         let prompt = prompt.clone();
                         chat.update(cx, |chat, cx| chat.send_or_queue_text(prompt, cx));
                         panel.update(cx, |panel, cx| panel.review_sent(cx));
@@ -781,10 +786,8 @@ impl HubView {
                         DockSide::Left => DockSide::Right,
                         DockSide::Right => DockSide::Left,
                     };
-                    let has_pane = this.file_tabs_placement == FileTabsPlacement::Pane
-                        && !this.file_tabs.is_empty();
-                    let pane = if has_pane { FILE_PANE_MIN_WIDTH } else { 0. };
-                    let room = window_width - this.shown_dock_width(other) - MAIN_MIN_WIDTH - pane;
+                    let split = if this.is_split() { SPLIT_MIN_WIDTH } else { 0. };
+                    let room = window_width - this.shown_dock_width(other) - MAIN_MIN_WIDTH - split;
                     let dock = this.docks.dock_mut(side);
                     dock.width = widened(dock.width, room.min(side.max_width()));
                     // The choice of two columns saves the state right after.
@@ -798,7 +801,7 @@ impl HubView {
             &files_panel,
             |this: &mut Self, _, event: &FilesEvent, cx| match event {
                 FilesEvent::InsertPath(path) => {
-                    if let Some(chat) = this.active_chat.clone() {
+                    if let Some(chat) = this.active_chat() {
                         let edit = PluginEvent::ComposerInsert {
                             text: format!("{path} "),
                             replace_last: false,
@@ -810,7 +813,10 @@ impl HubView {
                         this.activate(chat, cx);
                     }
                 }
-                FilesEvent::OpenFile(path) => this.open_file(path.clone(), cx),
+                FilesEvent::OpenFile(path) => {
+                    let project = this.files_panel.read(cx).workspace().map(Path::to_path_buf);
+                    this.open_file(path.clone(), project, cx)
+                }
             },
         )
         .detach();
@@ -840,14 +846,13 @@ impl HubView {
         });
         let mut this = Self {
             workspaces: Vec::new(),
-            active_chat: None,
             setups: HashMap::new(),
             last_project: None,
             notice: None,
             opening_session: None,
             state_path,
             pending_open: None,
-            focus_active_chat: false,
+            focus_tab: false,
             title_bar_drag_pending: false,
             hidden_sessions: HashSet::new(),
             show_hidden: HashSet::new(),
@@ -858,18 +863,17 @@ impl HubView {
             command_held: false,
             sidebar_scroll: ScrollHandle::new(),
             settings_page: None,
-            settings_active: false,
             providers: None,
             pending_login: None,
             pending_reload: None,
             search: None,
             search_tab: false,
-            search_open: false,
             file_tabs: Vec::new(),
+            terminals: Vec::new(),
             file_tabs_placement: Settings::get(cx).file_tabs,
-            file_pane_width,
-            active_file: None,
-            focus_active_file: false,
+            splits: Splits::new(),
+            split_focus,
+            split_width,
             pending_reveal: None,
             docks,
             diff_panel,
@@ -940,10 +944,11 @@ impl HubView {
         }
         // Edits that were not saved when the app quit.
         for path in drafts::edited_files(cx) {
-            this.add_file_tab(path, cx);
+            let project = this.project_of(&path);
+            this.add_file_tab(path, project, cx);
         }
         if this.file_tabs_placement == FileTabsPlacement::Pane {
-            this.active_file = this.file_tabs.first().map(|tab| tab.path.clone());
+            this.tabs_changed(None, cx);
         }
         this.publish_projects(cx);
         let expanded: Vec<PathBuf> = this
@@ -1321,9 +1326,15 @@ impl HubView {
     /// The project in view: the one of the session in the main area, else
     /// the one that was used last.
     fn viewed_project(&self, cx: &App) -> Option<PathBuf> {
-        self.active_chat
-            .as_ref()
-            .map(|chat| chat.read(cx).workspace().to_path_buf())
+        // Nothing on screen: pi could not start in the last project.
+        let nothing_shown = self.splits.front(self.splits.focused()).is_none();
+        nothing_shown
+            .then(|| self.last_project.clone())
+            .flatten()
+            .or_else(|| {
+                let chat = self.active_chat()?;
+                Some(chat.read(cx).workspace().to_path_buf())
+            })
             .or_else(|| self.last_project.clone())
     }
 
@@ -1419,7 +1430,7 @@ impl HubView {
             }
             PluginEvent::Request(request) => self.handle_plugin_request(request.clone(), cx),
             PluginEvent::ComposerInsert { .. } | PluginEvent::ComposerSetText(_) => {
-                match &self.active_chat {
+                match self.active_chat() {
                     Some(chat) => chat.update(cx, |chat, cx| chat.apply_plugin_edit(event, cx)),
                     None => {
                         self.notice =
@@ -1437,7 +1448,7 @@ impl HubView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let context = match &self.active_chat {
+        let context = match self.active_chat() {
             Some(chat) => {
                 let chat = chat.read(cx);
                 CommandContext {
@@ -1625,7 +1636,7 @@ impl HubView {
         });
     }
 
-    fn remove_workspace(&mut self, workspace: &Path, cx: &mut Context<Self>) {
+    fn remove_workspace(&mut self, workspace: &Path, window: &mut Window, cx: &mut Context<Self>) {
         // One without a tab would go on with nothing left to show it.
         if let Some(entry) = self.workspaces.iter().find(|entry| entry.path == workspace)
             && self.activity_without_tab(entry, cx).running
@@ -1637,6 +1648,77 @@ impl HubView {
             cx.notify();
             return;
         }
+        let works = |entry: &WorkspaceEntry| entry.path == workspace && entry.has_running_chat(cx);
+        let edited: Vec<Entity<FileView>> = self
+            .file_tabs
+            .iter()
+            .filter(|file| file.project.as_deref() == Some(workspace))
+            .filter(|file| file.view.read(cx).is_dirty())
+            .map(|file| file.view.clone())
+            .collect();
+        let commands: Vec<String> = self
+            .terminals
+            .iter()
+            .map(|terminal| terminal.view.read(cx))
+            .filter(|terminal| terminal.project() == workspace)
+            .filter_map(TerminalView::running_command)
+            .collect();
+        // It does not close while pi works, so there is nothing to ask.
+        if (edited.is_empty() && commands.is_empty()) || self.workspaces.iter().any(works) {
+            self.finish_removing(workspace, cx);
+            return;
+        }
+        let name = self.project_name(workspace).unwrap_or_default();
+        let mut about = Vec::new();
+        if !commands.is_empty() {
+            about.push(t!(
+                "hub-close-project-commands",
+                commands = commands.join(", ")
+            ));
+        }
+        if !edited.is_empty() {
+            about.push(t!("hub-close-project-edits", count = edited.len()));
+        }
+        let (save, discard, close) = (t!("file-save"), t!("file-close-discard"), t!("hub-close"));
+        let cancel = t!("hub-cancel");
+        let answers: Vec<&str> = if edited.is_empty() {
+            vec![&close, &cancel]
+        } else {
+            vec![&save, &discard, &cancel]
+        };
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            &t!("hub-close-project-question", project = name),
+            Some(&about.join("\n")),
+            &answers,
+            cx,
+        );
+        let cancel = answers.len() - 1;
+        let workspace = workspace.to_path_buf();
+        cx.spawn(async move |this, cx| {
+            let Some(answer) = answer.await.ok().filter(|answer| *answer != cancel) else {
+                return;
+            };
+            for view in edited {
+                if answer == 0 {
+                    let Ok(save) = view.update(cx, |view, cx| view.save(cx)) else {
+                        return;
+                    };
+                    // The project stays with a file that cannot be written.
+                    if !save.await {
+                        return;
+                    }
+                } else {
+                    view.update(cx, |view, cx| view.discard_edits(cx)).ok();
+                }
+            }
+            this.update(cx, |this, cx| this.finish_removing(&workspace, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn finish_removing(&mut self, workspace: &Path, cx: &mut Context<Self>) {
         if self.close_workspace(workspace, cx) && remote_path::is_remote(workspace) {
             self.remove_remote_project(workspace, cx);
         }
@@ -1671,11 +1753,14 @@ impl HubView {
             chat.view
                 .update(cx, |chat, cx| chat.discard_unsent_session(cx));
         }
-        if let Some(active) = &self.active_chat
-            && removed.chats.iter().any(|chat| chat.view == *active)
-        {
-            self.active_chat = None;
-        }
+        // Its files and terminals go with it. A remote project can vanish by
+        // an edit of the settings; unsaved edits stay open then.
+        self.file_tabs.retain(|file| {
+            file.project.as_deref() != Some(workspace) || file.view.read(cx).is_dirty()
+        });
+        self.terminals
+            .retain(|terminal| terminal.view.read(cx).project() != workspace);
+        self.tabs_changed(None, cx);
         self.save(cx);
         cx.notify();
         true
@@ -1732,6 +1817,7 @@ impl HubView {
                     }
                     entry.sessions_state = SessionsState::Loaded;
                     entry.refreshing = false;
+                    this.publish_sessions(cx);
                     cx.notify();
                 }
             })
@@ -1749,7 +1835,7 @@ impl HubView {
 
     fn new_chat(&mut self, _: &NewChat, _: &mut Window, cx: &mut Context<Self>) {
         let workspace = self
-            .active_chat
+            .active_chat()
             .as_ref()
             .map(|chat| chat.read(cx).workspace().to_path_buf())
             .or_else(|| self.workspaces.first().map(|entry| entry.path.clone()));
@@ -1835,12 +1921,9 @@ impl HubView {
                 if activate {
                     // A session of a project on another setup may be in
                     // view; the steps are about this project's pi.
-                    self.active_chat = None;
-                    self.settings_active = false;
-                    self.search_open = false;
-                    if self.file_tabs_placement == FileTabsPlacement::Tabs {
-                        self.active_file = None;
-                    }
+                    self.splits.clear(self.split_for_new(false));
+                    // Not to a tab that is gone: ⌘N and the others need it.
+                    self.focus_tab = true;
                 }
                 self.notice = Some((t!("hub-pi-not-ready-steps"), Color::Warning));
                 cx.notify();
@@ -1870,6 +1953,8 @@ impl HubView {
             view: view.clone(),
             _subscription: subscription,
         });
+        self.splits
+            .place(&Tab::Chat(view.entity_id()), self.split_for_new(false));
         self.report_session_state(&view, cx);
         if activate {
             self.activate(view.clone(), cx);
@@ -1892,7 +1977,7 @@ impl HubView {
 
     fn session_info(&self, chat: &Entity<ChatView>, cx: &App) -> Value {
         let mut info = chat.read(cx).info();
-        info["active"] = json!(self.active_chat.as_ref() == Some(chat));
+        info["active"] = json!(self.active_chat().as_ref() == Some(chat));
         info
     }
 
@@ -2423,89 +2508,129 @@ impl HubView {
         .detach();
     }
 
-    /// Whether the main area shows the Settings tab.
-    fn showing_settings(&self) -> bool {
-        self.settings_active && self.settings_page.is_some()
+    /// The session that had the keyboard last. The panels, the title bar and
+    /// the status bar are about it, also while a file or Settings is in front.
+    fn active_chat(&self) -> Option<Entity<ChatView>> {
+        self.splits.recent().find_map(|tab| match tab {
+            Tab::Chat(id) => self.chat_of_tab(*id).map(|(_, view)| view),
+            _ => None,
+        })
     }
 
-    /// The tab on screen in the main area.
-    fn shown_tab(&self) -> ShownTab {
-        if self.showing_settings() {
-            ShownTab::Settings
-        } else if self.search_open {
-            ShownTab::Search
-        } else if let Some(path) = self
-            .active_file
-            .as_ref()
-            .filter(|_| self.file_tabs_placement == FileTabsPlacement::Tabs)
-        {
-            ShownTab::File(path.clone())
-        } else if let Some(chat) = &self.active_chat {
-            ShownTab::Chat(chat.clone())
-        } else {
-            ShownTab::None
-        }
+    /// Whether the main area has two splits.
+    fn is_split(&self) -> bool {
+        !self.tabs(Split::Second).is_empty()
     }
 
-    /// The file whose tab is on screen: the active one in the pane, whichever
-    /// main tab is in front, or the file tab in the main tab bar.
-    fn visible_file(&self) -> Option<PathBuf> {
+    fn is_shown(&self, tab: &Tab) -> bool {
+        self.splits.front(self.splits.split_of(tab)) == Some(tab)
+    }
+
+    /// The files on screen, one in each split at most.
+    fn visible_files(&self) -> impl Iterator<Item = &OpenFile> {
+        self.file_tabs
+            .iter()
+            .filter(|file| self.is_shown(&Tab::File(file.path.clone())))
+    }
+
+    /// Where a new tab opens: in the split with the keyboard. When files have
+    /// a pane of their own, that is the second split, and the rest goes to
+    /// the first.
+    fn split_for_new(&self, is_file: bool) -> Split {
         match self.file_tabs_placement {
-            FileTabsPlacement::Pane => self.active_file.clone(),
-            FileTabsPlacement::Tabs => match self.shown_tab() {
-                ShownTab::File(path) => Some(path),
-                _ => None,
-            },
+            FileTabsPlacement::Tabs => self.splits.focused(),
+            FileTabsPlacement::Pane if is_file => Split::Second,
+            FileTabsPlacement::Pane => Split::First,
         }
     }
 
-    /// Whether the file at `path` is the tab on screen, in the main tab bar
-    /// or in the file pane.
-    fn file_tab_active(&self, path: &Path) -> bool {
-        self.visible_file().as_deref() == Some(path)
-    }
-
-    /// Moves the open files between the main tab bar and their own pane when
-    /// the setting changes; open tabs and the active file stay.
+    /// Moves the open files between the splits when the setting changes.
     fn apply_file_tabs_placement(&mut self, cx: &mut Context<Self>) {
-        match self.file_tabs_placement {
-            FileTabsPlacement::Tabs => {
-                // Settings or Search stays in front, so a switch made on the
-                // Settings page keeps it open; the file tab waits behind it.
-                if let Some(path) = self.active_file.clone()
-                    && !self.showing_settings()
-                    && !self.search_open
-                {
-                    self.activate_file(path, cx);
-                    return;
-                }
-            }
-            FileTabsPlacement::Pane => {
-                if self.active_file.is_none() {
-                    self.active_file = self.file_tabs.first().map(|tab| tab.path.clone());
-                }
-                // The main area comes back to the chat, or the hub itself.
-                self.focus_active_chat = true;
-                self.focus_active_file = false;
-            }
+        let split = match self.file_tabs_placement {
+            FileTabsPlacement::Tabs => Split::First,
+            FileTabsPlacement::Pane => Split::Second,
+        };
+        for file in &self.file_tabs {
+            self.splits.place(&Tab::File(file.path.clone()), split);
+        }
+        self.tabs_changed(None, cx);
+    }
+
+    /// Call after tabs closed or moved to another split. `neighbour` comes in
+    /// place of a closed tab; without one, the tab that was shown before it.
+    fn tabs_changed(&mut self, neighbour: Option<(Tab, Tab)>, cx: &mut Context<Self>) {
+        let shown = |splits: &Splits<Tab>| {
+            let focused = splits.focused();
+            (focused, splits.front(focused).cloned())
+        };
+        let before = shown(&self.splits);
+        if let Some((closed, neighbour)) = neighbour {
+            self.splits.replace(&closed, neighbour);
+        }
+        let open = self.all_tabs();
+        let files_stay = self.file_tabs_placement == FileTabsPlacement::Pane;
+        self.splits
+            .settle(&open, |tab| files_stay && matches!(tab, Tab::File(_)));
+        self.tab_order.retain(|tab| open.contains(tab));
+        // A tab closed behind another one does not take the keyboard.
+        if shown(&self.splits) != before {
+            self.focus_tab = true;
         }
         cx.notify();
+    }
+
+    /// Shows a tab in the split it is in and gives it the keyboard.
+    fn show_tab(&mut self, tab: &Tab, cx: &mut Context<Self>) {
+        self.splits.activate(tab);
+        self.focus_tab = true;
+        cx.notify();
+    }
+
+    /// Gives the keyboard to the tab on screen in the active split.
+    fn focus_shown_tab(&self, window: &mut Window, cx: &App) {
+        let split = self.splits.focused();
+        let tab = match self.splits.front(split) {
+            Some(Tab::Chat(id)) => self
+                .chat_of_tab(*id)
+                .map(|(_, view)| view.read(cx).composer_focus_handle(cx)),
+            Some(Tab::File(path)) => self
+                .file_tabs
+                .iter()
+                .find(|file| file.path == *path)
+                .map(|file| file.view.read(cx).focus_handle(cx)),
+            Some(Tab::Terminal(id)) => self
+                .terminal(*id)
+                .map(|terminal| terminal.read(cx).focus_handle(cx)),
+            Some(Tab::Search) => self.search.as_ref().map(|page| page.input_focus_handle(cx)),
+            Some(Tab::Settings) | None => None,
+        };
+        // Shortcuts like ⌘N work from the split itself, too.
+        window.focus(&tab.unwrap_or_else(|| self.split_focus[split as usize].clone()));
     }
 
     fn activate(&mut self, view: Entity<ChatView>, cx: &mut Context<Self>) {
-        self.settings_active = false;
-        self.search_open = false;
-        if self.file_tabs_placement == FileTabsPlacement::Tabs {
-            self.active_file = None;
-        }
-        self.active_chat = Some(view);
-        self.focus_active_chat = true;
-        self.focus_active_file = false;
         self.notice = None;
-        cx.notify();
+        self.show_tab(&Tab::Chat(view.entity_id()), cx);
     }
 
-    fn add_file_tab(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    /// The project a file is in, the innermost one of several.
+    fn project_of(&self, path: &Path) -> Option<PathBuf> {
+        self.workspaces
+            .iter()
+            .map(|entry| &entry.path)
+            .filter(|project| path.starts_with(project))
+            .max_by_key(|project| project.components().count())
+            .cloned()
+    }
+
+    fn project_name(&self, project: &Path) -> Option<SharedString> {
+        self.workspaces
+            .iter()
+            .find(|entry| entry.path == project)
+            .map(|entry| entry.name.clone())
+    }
+
+    fn add_file_tab(&mut self, path: PathBuf, project: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.file_tabs.iter().any(|tab| tab.path == path) {
             return;
         }
@@ -2518,39 +2643,127 @@ impl HubView {
                 this.refresh_diff(cx);
             }),
         ];
+        self.splits
+            .place(&Tab::File(path.clone()), self.split_for_new(true));
         self.file_tabs.push(OpenFile {
             path,
+            project,
             view,
             _subscriptions: subscriptions,
         });
     }
 
-    fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.add_file_tab(path.clone(), cx);
+    fn open_file(&mut self, path: PathBuf, project: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.add_file_tab(path.clone(), project, cx);
         self.activate_file(path, cx);
+    }
+
+    /// The project of the tab on screen, else the one in view.
+    fn project_for_terminal(&self, cx: &App) -> Option<PathBuf> {
+        let of_tab = match self.splits.front(self.splits.focused()) {
+            Some(Tab::File(path)) => self
+                .file_tabs
+                .iter()
+                .find(|file| file.path == *path)
+                .and_then(|file| file.project.clone()),
+            Some(Tab::Terminal(id)) => self
+                .terminal(*id)
+                .map(|terminal| terminal.read(cx).project().to_path_buf()),
+            _ => None,
+        };
+        of_tab
+            .or_else(|| self.viewed_project(cx))
+            .filter(|project| self.project_name(project).is_some())
+            .or_else(|| self.workspaces.first().map(|entry| entry.path.clone()))
+    }
+
+    fn terminal(&self, id: gpui::EntityId) -> Option<&Entity<TerminalView>> {
+        self.terminals
+            .iter()
+            .map(|terminal| &terminal.view)
+            .find(|view| view.entity_id() == id)
+    }
+
+    fn new_terminal(&mut self, _: &NewTerminal, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.project_for_terminal(cx) else {
+            self.notice = Some((t!("hub-add-a-project-first"), Color::Warning));
+            cx.notify();
+            return;
+        };
+        let view = cx.new(|cx| TerminalView::new(project, cx));
+        let tab = Tab::Terminal(view.entity_id());
+        self.splits.place(&tab, self.split_for_new(false));
+        self.terminals.push(OpenTerminal {
+            _subscription: cx.subscribe(&view, Self::on_terminal_event),
+            view,
+        });
+        self.notice = None;
+        self.show_tab(&tab, cx);
+    }
+
+    fn on_terminal_event(
+        &mut self,
+        terminal: Entity<TerminalView>,
+        event: &TerminalEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TerminalEvent::Changed => cx.notify(),
+            TerminalEvent::Closed => self.remove_terminal(terminal.entity_id(), cx),
+            TerminalEvent::AddToMessage(text) => {
+                let Some(chat) = self.active_chat() else {
+                    self.notice = Some((t!("terminal-needs-session"), Color::Warning));
+                    cx.notify();
+                    return;
+                };
+                let edit = PluginEvent::ComposerInsert {
+                    text: text.clone(),
+                    replace_last: false,
+                    space_before: false,
+                };
+                chat.update(cx, |chat, cx| chat.apply_plugin_edit(&edit, cx));
+                self.activate(chat, cx);
+            }
+        }
+    }
+
+    /// Closes a terminal, asking first while a command runs in it.
+    fn close_terminal(&mut self, id: gpui::EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let command = self
+            .terminal(id)
+            .and_then(|terminal| terminal.read(cx).running_command());
+        let Some(command) = command else {
+            self.remove_terminal(id, cx);
+            return;
+        };
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            &t!("terminal-close-question", command = command),
+            Some(&t!("terminal-close-about")),
+            &[t!("hub-close").as_str(), t!("hub-cancel").as_str()],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await.ok() == Some(0) {
+                this.update(cx, |this, cx| this.remove_terminal(id, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Dropping the view ends the shell and what runs in it.
+    fn remove_terminal(&mut self, id: gpui::EntityId, cx: &mut Context<Self>) {
+        self.terminals
+            .retain(|terminal| terminal.view.entity_id() != id);
+        self.tabs_changed(None, cx);
     }
 
     fn activate_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if self.file_tabs_placement == FileTabsPlacement::Tabs {
-            self.settings_active = false;
-            self.search_open = false;
             self.notice = None;
         }
-        self.active_file = Some(path);
-        self.focus_active_file = true;
-        self.focus_active_chat = false;
-        cx.notify();
-    }
-
-    fn focus_file(&self, window: &mut Window, cx: &App) {
-        match self
-            .active_file
-            .as_ref()
-            .and_then(|path| self.file_tabs.iter().find(|tab| &tab.path == path))
-        {
-            Some(tab) => window.focus(&tab.view.read(cx).focus_handle(cx)),
-            None => window.focus(&self.focus_handle),
-        }
+        self.show_tab(&Tab::File(path), cx);
     }
 
     fn close_file_tab(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
@@ -2606,52 +2819,17 @@ impl HubView {
             return;
         };
         // The neighbour as the tabs stand, which is not the order they opened.
-        let files: Vec<PathBuf> = self
-            .all_tabs()
-            .into_iter()
-            .filter_map(|tab| match tab {
-                Tab::File(path) => Some(path),
-                _ => None,
-            })
-            .collect();
-        let neighbour = files
-            .iter()
-            .position(|file| file == path)
-            .and_then(|place| {
-                files
-                    .get(place + 1)
-                    .or_else(|| files.get(place.checked_sub(1)?))
-                    .cloned()
-            });
+        let closed = Tab::File(path.to_path_buf());
+        let mut files = self.tabs(self.splits.split_of(&closed));
+        files.retain(|tab| matches!(tab, Tab::File(_)));
+        let neighbour = files.iter().position(|tab| *tab == closed).and_then(|at| {
+            files
+                .get(at + 1)
+                .or_else(|| files.get(at.checked_sub(1)?))
+                .cloned()
+        });
         self.file_tabs.remove(index);
-        self.tab_order
-            .retain(|tab| !matches!(tab, Tab::File(closed) if closed == path));
-        if self.active_file.as_deref() == Some(path) {
-            // The neighbour tab takes its place, then the session behind it.
-            self.active_file = neighbour;
-            match self.file_tabs_placement {
-                FileTabsPlacement::Tabs => {
-                    if !self.showing_settings() && !self.search_open {
-                        self.focus_active_chat = false;
-                        if self.active_file.is_some() {
-                            self.focus_active_file = true;
-                        } else {
-                            self.focus_active_chat = true;
-                        }
-                    }
-                }
-                FileTabsPlacement::Pane => {
-                    self.focus_active_chat = false;
-                    if self.active_file.is_some() {
-                        self.focus_active_file = true;
-                    } else {
-                        // The pane is gone: the keyboard goes back to main.
-                        self.focus_active_chat = true;
-                    }
-                }
-            }
-        }
-        cx.notify();
+        self.tabs_changed(neighbour.map(|neighbour| (closed, neighbour)), cx);
     }
 
     fn on_chat_event(&mut self, chat: Entity<ChatView>, event: &ChatEvent, cx: &mut Context<Self>) {
@@ -2674,7 +2852,8 @@ impl HubView {
                 self.open_session(&workspace, file, cx);
             }
             ChatEvent::OpenFile { path, line } => {
-                self.open_file(path.clone(), cx);
+                let project = chat.read(cx).workspace().to_path_buf();
+                self.open_file(path.clone(), Some(project), cx);
                 if let Some(line) = *line
                     && let Some(tab) = self.file_tabs.iter().find(|tab| tab.path == *path)
                 {
@@ -2686,6 +2865,19 @@ impl HubView {
                 self.notice = Some((t!("link-file-not-found-long", file = file), Color::Warning));
                 cx.notify();
             }
+            ChatEvent::WantsSessions => {
+                let unknown: Vec<PathBuf> = self
+                    .workspaces
+                    .iter()
+                    .filter(|entry| entry.sessions_state == SessionsState::NotLoaded)
+                    .map(|entry| entry.path.clone())
+                    .collect();
+                for workspace in unknown {
+                    self.load_sessions(&workspace, cx);
+                }
+                self.publish_sessions(cx);
+            }
+            ChatEvent::OpenReference(id) => self.open_reference(id, cx),
             ChatEvent::NewSession => {
                 let workspace = chat.read(cx).workspace().to_path_buf();
                 self.start_chat(&workspace, None, cx);
@@ -2726,6 +2918,57 @@ impl HubView {
         }
     }
 
+    /// Tells the message fields which sessions `&` can refer to.
+    fn publish_sessions(&self, cx: &mut Context<Self>) {
+        let mut known = Vec::new();
+        for entry in &self.workspaces {
+            let open = |file: &Path| {
+                let chat = entry.chats.iter().map(|chat| chat.view.read(cx));
+                chat.into_iter()
+                    .find(|chat| chat.session_file() == Some(file))
+            };
+            for summary in &entry.sessions {
+                if self.hidden_sessions.contains(&summary.path) {
+                    continue;
+                }
+                let mut summary = summary.clone();
+                // An open one knows its name before the list is read again.
+                if let Some(chat) = open(&summary.path) {
+                    summary.named = chat.has_name();
+                    summary.title = chat.title();
+                }
+                known.push(SessionRef::new(&summary, &entry.name));
+            }
+        }
+        known.sort_by_key(|session| std::cmp::Reverse(session.modified));
+        if cx
+            .try_global::<KnownSessions>()
+            .is_none_or(|before| before.0 != known)
+        {
+            cx.set_global(KnownSessions(known));
+        }
+    }
+
+    /// Opens the session a reference in a message stands for.
+    fn open_reference(&mut self, id: &str, cx: &mut Context<Self>) {
+        let found = self.workspaces.iter().find_map(|entry| {
+            let open = entry.chats.iter().filter_map(|chat| {
+                let file = chat.view.read(cx).session_file()?;
+                Some(file.to_path_buf())
+            });
+            let mut files = open.chain(entry.sessions.iter().map(|summary| summary.path.clone()));
+            let file = files.find(|file| session_refs::has_id(file, id))?;
+            Some((entry.path.clone(), file))
+        });
+        match found {
+            Some((workspace, file)) => self.open_session(&workspace, file, cx),
+            None => {
+                self.notice = Some((t!("hub-session-not-listed"), Color::Warning));
+                cx.notify();
+            }
+        }
+    }
+
     fn save(&mut self, cx: &mut Context<Self>) {
         self.publish_projects(cx);
         let Some(state_path) = self.state_path.clone() else {
@@ -2737,7 +2980,8 @@ impl HubView {
             "splitChanges": cx.global::<SplitChanges>().0,
             "treePreviewHeight": cx.global::<TreePreviewHeight>().0,
             "docks": self.docks.to_json(),
-            "filePaneWidth": self.file_pane_width,
+            // From when only files could be in the second split.
+            "filePaneWidth": self.split_width,
             "hiddenSessions": self.hidden_sessions.iter().collect::<Vec<_>>(),
             "workspaces": self
                 .workspaces
@@ -2785,6 +3029,7 @@ impl HubView {
     /// Spinners in the sidebar. A running active chat already re-renders the
     /// hub (notifying a view also dirties its ancestors), so it does not count.
     fn sidebar_is_animating(&self, cx: &App) -> bool {
+        let active_chat = self.active_chat();
         self.setups
             .values()
             .any(|setup| matches!(setup.installation, InstallationState::Checking))
@@ -2800,8 +3045,7 @@ impl HubView {
             || self.workspaces.iter().any(|entry| {
                 entry.refreshing
                     || entry.chats.iter().any(|chat| {
-                        Some(&chat.view) != self.active_chat.as_ref()
-                            && chat.view.read(cx).is_running()
+                        Some(&chat.view) != active_chat.as_ref() && chat.view.read(cx).is_running()
                     })
             })
     }
@@ -2918,20 +3162,20 @@ impl HubView {
         )
     }
 
-    /// Everything that is open, in one strip. Hidden while nothing is.
-    fn render_tab_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The open tabs of a split, in one strip. Hidden while there are none.
+    fn render_tab_bar(&self, split: Split, cx: &mut Context<Self>) -> Option<AnyElement> {
         let colors = cx.theme().colors.clone();
         let tabs: Vec<AnyElement> = self
-            .tabs()
+            .tabs(split)
             .into_iter()
             .enumerate()
-            .filter_map(|(index, tab)| self.render_tab(tab, Some(index + 1), cx))
+            .filter_map(|(index, tab)| self.render_tab(tab, split, index + 1, cx))
             .collect();
         let sessions = self.open_chats().len();
         if tabs.is_empty() {
             return None;
         }
-        let close_all = (sessions > 1).then(|| {
+        let close_all = (split == Split::First && sessions > 1).then(|| {
             div()
                 .flex_none()
                 .h_full()
@@ -2953,7 +3197,7 @@ impl HubView {
         });
         Some(
             h_flex()
-                .id("session-tabs")
+                .id("tabs")
                 .flex_none()
                 .w_full()
                 .h(ui_px(TAB_BAR_HEIGHT, cx))
@@ -2963,31 +3207,17 @@ impl HubView {
                 .children(tabs)
                 // Fills the rest of the strip and carries its bottom border.
                 // Dropping a tab here moves it to the end.
-                .child(self.render_tab_bar_end(false, cx))
+                .child(self.render_tab_bar_end(split, cx))
                 .into_any_element(),
         )
     }
 
     /// The free room after the tabs: a tab dropped there goes last.
-    fn render_tab_bar_end(&self, in_pane: bool, cx: &mut Context<Self>) -> AnyElement {
-        let strip = if in_pane {
-            self.pane_tabs()
-        } else {
-            self.tabs()
-        };
+    fn render_tab_bar_end(&self, split: Split, cx: &mut Context<Self>) -> AnyElement {
         div()
-            .id(if in_pane {
-                "file-pane-tabs-end"
-            } else {
-                "session-tabs-end"
-            })
-            .can_drop(move |dragged, _, _| {
-                dragged
-                    .downcast_ref::<DraggedTab>()
-                    .is_some_and(|dragged| strip.contains(&dragged.tab))
-            })
-            .on_drop(cx.listener(|this, dragged: &DraggedTab, _, cx| {
-                this.move_tab(&dragged.tab, None, cx);
+            .id("tabs-end")
+            .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                this.move_tab(&dragged.tab, split, None, cx);
             }))
             .flex_1()
             .min_w(px(0.))
@@ -2997,16 +3227,16 @@ impl HubView {
             .into_any_element()
     }
 
-    /// Width of the file pane, in pixels, for the given window width.
-    fn file_pane_width(&self, viewport_width: f32) -> f32 {
-        effective_file_pane_width(
-            self.file_pane_width,
+    /// Width of the second split, in pixels, for the given window width.
+    fn second_split_width(&self, viewport_width: f32) -> f32 {
+        effective_split_width(
+            self.split_width,
             viewport_width,
             self.shown_dock_width(DockSide::Left),
             self.shown_dock_width(DockSide::Right),
             MAIN_MIN_WIDTH,
-            FILE_PANE_MIN_WIDTH,
-            FILE_PANE_MAX_WIDTH,
+            SPLIT_MIN_WIDTH,
+            SPLIT_MAX_WIDTH,
         )
     }
 
@@ -3015,42 +3245,43 @@ impl HubView {
         if dock.is_shown() { dock.width } else { 0. }
     }
 
-    /// Files opened from the Files panel in a pane of their own, to the right
-    /// of the main area.
-    fn render_file_pane(
-        &self,
-        corners: gpui::Corners<Pixels>,
+    /// One half of the main area: its tabs and the one on screen. `None` for
+    /// the second split while no tab is in it.
+    fn render_split(
+        &mut self,
+        split: Split,
+        notice: Option<AnyElement>,
         viewport_width: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.file_tabs_placement != FileTabsPlacement::Pane || self.file_tabs.is_empty() {
+        if split == Split::Second && !self.is_split() {
             return None;
         }
-        let colors = cx.theme().colors.clone();
-        let tabs: Vec<AnyElement> = self
-            .pane_tabs()
-            .into_iter()
-            .filter_map(|tab| self.render_tab(tab, None, cx))
-            .collect();
-        let body = self
-            .active_file
-            .as_ref()
-            .and_then(|path| self.file_tabs.iter().find(|tab| &tab.path == path))
-            .map_or_else(
-                || div().into_any_element(),
-                |tab| {
-                    div()
-                        .flex_1()
-                        .min_h(px(0.))
-                        .child(
-                            AnyView::from(tab.view.clone())
-                                .cached(StyleRefinement::default().size_full()),
-                        )
-                        .into_any_element()
-                },
+        let body = self.render_shown_tab(split, cx);
+        let content = v_flex()
+            // Also keeps the element ids of the two splits apart.
+            .id(match split {
+                Split::First => "first-split",
+                Split::Second => "second-split",
+            })
+            .track_focus(&self.split_focus[split as usize])
+            .relative()
+            .h_full()
+            .children(self.render_tab_bar(split, cx))
+            .children(notice)
+            .child(
+                v_flex()
+                    .relative()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(body)
+                    .child(self.render_drop_zone(split, cx)),
             );
+        if split == Split::First {
+            return Some(content.flex_1().min_w(px(0.)).into_any_element());
+        }
         let handle = div()
-            .id("file-pane-resize")
+            .id("split-resize")
             .absolute()
             .top_0()
             .bottom_0()
@@ -3060,44 +3291,91 @@ impl HubView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    this.resizing = Some(Resize::FilePane);
+                    this.resizing = Some(Resize::Split);
                     cx.stop_propagation();
                 }),
             );
-        let rounded_br = !self.docks.dock(DockSide::Right).is_shown();
         Some(
-            div()
-                .relative()
+            content
                 .flex_none()
-                .w(px(self.file_pane_width(viewport_width)))
-                .h_full()
-                .bg(colors.panel_background)
-                .when(rounded_br, |this| this.rounded_br(corners.bottom_right))
+                .w(px(self.second_split_width(viewport_width)))
                 .border_l_1()
-                .border_color(colors.border_variant)
-                .child(
-                    v_flex()
-                        .size_full()
-                        .child(
-                            h_flex()
-                                .id("file-pane-tabs")
-                                .flex_none()
-                                .w_full()
-                                .h(ui_px(TAB_BAR_HEIGHT, cx))
-                                .bg(colors.panel_background)
-                                .overflow_x_scroll()
-                                .children(tabs)
-                                .child(self.render_tab_bar_end(true, cx)),
-                        )
-                        .child(body),
-                )
+                .border_color(cx.theme().colors.border_variant)
                 .child(handle)
                 .into_any_element(),
         )
     }
 
+    /// Cached: sidebar ticks and hub updates reuse a tab's last frame unless
+    /// the tab itself was notified.
+    fn render_shown_tab(&mut self, split: Split, cx: &mut Context<Self>) -> AnyElement {
+        let cached = |view: AnyView| {
+            div()
+                .flex_1()
+                .min_h(px(0.))
+                .child(view.cached(StyleRefinement::default().size_full()))
+                .into_any_element()
+        };
+        let shown = match self.splits.front(split).cloned() {
+            Some(Tab::Chat(id)) => self.chat_of_tab(id).map(|(_, view)| cached(view.into())),
+            Some(Tab::File(path)) => self
+                .file_tabs
+                .iter()
+                .find(|file| file.path == path)
+                .map(|file| cached(file.view.clone().into())),
+            Some(Tab::Terminal(id)) => self.terminal(id).map(|view| cached(view.clone().into())),
+            Some(Tab::Search) => self.render_search_page(cx),
+            Some(Tab::Settings) => self
+                .settings_page
+                .as_ref()
+                .map(|page| self.render_settings_page(page, cx)),
+            None => match self.installation(cx) {
+                InstallationState::Failed(error) => Some(self.render_pi_setup(&error.clone(), cx)),
+                _ => None,
+            },
+        };
+        shown.unwrap_or_else(|| self.render_placeholder(cx).into_any_element())
+    }
+
+    /// Takes a tab dragged over the content of a split: into this split, or
+    /// into a new second one over the right half while there is only one.
+    fn render_drop_zone(&self, split: Split, cx: &mut Context<Self>) -> AnyElement {
+        let is_split = self.is_split();
+        let target = if is_split { split } else { Split::Second };
+        let here = self.tabs(split);
+        let highlight = cx.theme().colors.text_accent.opacity(0.12);
+        div()
+            .id("drop-tab")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .map(|this| {
+                if is_split {
+                    this.left_0()
+                } else {
+                    this.w_1_2()
+                }
+            })
+            .can_drop(move |dragged, _, _| {
+                dragged.downcast_ref::<DraggedTab>().is_some_and(|dragged| {
+                    if is_split {
+                        !here.contains(&dragged.tab)
+                    } else {
+                        // The only tab has nothing to be next to.
+                        here.len() > 1
+                    }
+                })
+            })
+            .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(highlight))
+            .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                this.move_tab(&dragged.tab, target, None, cx);
+            }))
+            .into_any_element()
+    }
+
     /// Every open tab, in order: as dragged, else sessions as in the
-    /// sidebar, then files, search and Settings.
+    /// sidebar, then files, terminals, search and Settings.
     fn all_tabs(&self) -> Vec<Tab> {
         let chats = self
             .workspaces
@@ -3108,8 +3386,13 @@ impl HubView {
             .file_tabs
             .iter()
             .map(|file| Tab::File(file.path.clone()));
+        let terminals = self
+            .terminals
+            .iter()
+            .map(|terminal| Tab::Terminal(terminal.view.entity_id()));
         let mut tabs: Vec<Tab> = chats
             .chain(files)
+            .chain(terminals)
             .chain(self.search_tab.then_some(Tab::Search))
             .chain(self.settings_page.is_some().then_some(Tab::Settings))
             .collect();
@@ -3123,36 +3406,38 @@ impl HubView {
         tabs
     }
 
-    /// The tabs of the main tab bar.
-    fn tabs(&self) -> Vec<Tab> {
-        let files_here = self.file_tabs_placement == FileTabsPlacement::Tabs;
+    /// The tabs of a split.
+    fn tabs(&self, split: Split) -> Vec<Tab> {
         let mut tabs = self.all_tabs();
-        tabs.retain(|tab| files_here || !matches!(tab, Tab::File(_)));
+        tabs.retain(|tab| self.splits.split_of(tab) == split);
         tabs
     }
 
-    /// The tabs of the file pane.
-    fn pane_tabs(&self) -> Vec<Tab> {
-        let files_there = self.file_tabs_placement == FileTabsPlacement::Pane;
-        let mut tabs = self.all_tabs();
-        tabs.retain(|tab| files_there && matches!(tab, Tab::File(_)));
-        tabs
-    }
-
-    /// Moves a tab to `target`'s place, or to the end of its tab bar.
-    fn move_tab(&mut self, tab: &Tab, target: Option<&Tab>, cx: &mut Context<Self>) {
-        let (main, pane) = (self.tabs(), self.pane_tabs());
-        let (mut strip, other) = if main.contains(tab) {
-            (main, pane)
+    /// Moves a tab to `target`'s place in `split`, or to the end of it. A tab
+    /// that changes the split is shown there.
+    fn move_tab(&mut self, tab: &Tab, split: Split, target: Option<&Tab>, cx: &mut Context<Self>) {
+        let mut strip = self.tabs(split);
+        let from = self.splits.split_of(tab);
+        if from == split {
+            if !move_to(&mut strip, tab, target) {
+                return;
+            }
         } else {
-            (pane, main)
-        };
-        if move_to(&mut strip, tab, target) {
-            // The two bars have no tab in common, so their order does not mix.
-            strip.extend(other);
-            self.tab_order = strip;
-            cx.notify();
+            let place = target.and_then(|target| strip.iter().position(|other| other == target));
+            strip.insert(place.unwrap_or(strip.len()), tab.clone());
+            self.splits.place(tab, split);
         }
+        // The splits have no tab in common, so their order does not mix.
+        let other = match split {
+            Split::First => Split::Second,
+            Split::Second => Split::First,
+        };
+        strip.extend(self.tabs(other));
+        self.tab_order = strip;
+        if from != split {
+            self.show_tab(tab, cx);
+        }
+        self.tabs_changed(None, cx);
     }
 
     fn chat_of_tab(&self, id: gpui::EntityId) -> Option<(SharedString, Entity<ChatView>)> {
@@ -3173,6 +3458,7 @@ impl HubView {
                 }
             }
             Tab::File(path) => self.activate_file(path.clone(), cx),
+            Tab::Terminal(_) => self.show_tab(tab, cx),
             Tab::Search => self.open_session_search(&SearchSessions, window, cx),
             Tab::Settings => self.open_settings(&OpenSettings, window, cx),
         }
@@ -3186,8 +3472,17 @@ impl HubView {
                 }
             }
             Tab::File(path) => self.close_file_tab(path, window, cx),
+            Tab::Terminal(id) => self.close_terminal(*id, window, cx),
             Tab::Search => self.close_session_search(cx),
             Tab::Settings => self.close_settings(cx),
+        }
+    }
+
+    /// `my-app › cargo test`.
+    fn terminal_title(&self, terminal: &TerminalView) -> String {
+        match self.project_name(terminal.project()) {
+            Some(project) => format!("{project} › {}", terminal.title()),
+            None => terminal.title(),
         }
     }
 
@@ -3215,7 +3510,6 @@ impl HubView {
                         ChatStatus::Stopped => Indicator::dot(Color::Error).into_any_element(),
                         ChatStatus::Ready => icon(IconName::Message),
                     },
-                    is_active: matches!(self.shown_tab(), ShownTab::Chat(chat) if chat == view),
                     close: t!("hub-close-session"),
                 }
             }
@@ -3236,17 +3530,44 @@ impl HubView {
                     (_, true) => Indicator::dot(Color::Accent).into_any_element(),
                     _ => icon(IconName::File),
                 };
+                let project = view
+                    .and_then(|file| self.project_name(file.project.as_deref()?))
+                    .map(|name| format!("{name} › "))
+                    .unwrap_or_default();
+                let place = format!("{project}{}", sessions::display_path(path));
                 let tooltip = if dirty {
-                    format!("{} · {}", sessions::display_path(path), t!("file-unsaved"))
+                    format!("{place} · {}", t!("file-unsaved"))
                 } else {
-                    sessions::display_path(path)
+                    place
                 };
                 TabFace {
                     title: file_tab_title(path, &open),
                     tooltip: Some(tooltip),
                     marker,
-                    is_active: self.file_tab_active(path),
                     close: t!("hub-close-file"),
+                }
+            }
+            Tab::Terminal(id) => {
+                let terminal = self.terminal(*id)?.read(cx);
+                let title = self.terminal_title(terminal);
+                TabFace {
+                    tooltip: Some(title.clone()),
+                    title,
+                    marker: if terminal.has_ended() {
+                        Indicator::dot(Color::Error).into_any_element()
+                    } else if terminal.has_bell() {
+                        Indicator::dot(Color::Warning).into_any_element()
+                    } else {
+                        Icon::new(IconName::Terminal)
+                            .size(IconSize::XSmall)
+                            .color(if terminal.is_running() {
+                                Color::Success
+                            } else {
+                                Color::Muted
+                            })
+                            .into_any_element()
+                    },
+                    close: t!("terminal-close"),
                 }
             }
             Tab::Search => TabFace {
@@ -3257,25 +3578,24 @@ impl HubView {
                     .unwrap_or_else(|| t!("search-title")),
                 tooltip: Some(t!("search-title")),
                 marker: icon(IconName::Search),
-                is_active: matches!(self.shown_tab(), ShownTab::Search),
                 close: t!("search-close-search"),
             },
             Tab::Settings => TabFace {
                 title: t!("hub-settings"),
                 tooltip: None,
                 marker: icon(IconName::Settings),
-                is_active: self.showing_settings(),
                 close: t!("hub-close-settings"),
             },
         })
     }
 
     /// Click shows the tab, dragging moves it, a middle click or its button
-    /// closes it. `number` is its place in the main tab bar, for ⌘1…⌘9.
+    /// closes it. `number` is its place in the strip, for ⌘1…⌘9.
     fn render_tab(
         &self,
         tab: Tab,
-        number: Option<usize>,
+        split: Split,
+        number: usize,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let colors = cx.theme().colors.clone();
@@ -3283,24 +3603,23 @@ impl HubView {
             title,
             tooltip,
             marker,
-            is_active,
             close,
         } = self.tab_face(&tab, cx)?;
+        let is_active = self.is_shown(&tab);
+        // Shortcuts are about the split with the keyboard.
+        let has_keys = split == self.splits.focused();
         let group = tab.element_id("tab");
         let dragged = DraggedTab {
             tab: tab.clone(),
             title: title.clone().into(),
         };
         let drop_target = colors.text_accent.opacity(0.12);
-        let strip = if number.is_some() {
-            self.tabs()
-        } else {
-            self.pane_tabs()
-        };
         // While ⌘ is held, the shortcut takes the close button's place.
-        let end = match number.filter(|number| self.command_held && *number <= 9) {
-            Some(number) => KeyHint::new(format!("⌘{number}")).into_any_element(),
-            None => div()
+        let end = match number {
+            1..=9 if self.command_held && has_keys => {
+                KeyHint::new(format!("⌘{number}")).into_any_element()
+            }
+            _ => div()
                 .flex_none()
                 .when(!is_active, |this| {
                     this.opacity(0.)
@@ -3315,7 +3634,7 @@ impl HubView {
                     .icon_size(IconSize::XSmall)
                     .tooltip(Tooltip::with_optional_keys(
                         close,
-                        is_active.then(|| "⌘W".into()),
+                        (is_active && has_keys).then(|| "⌘W".into()),
                     ))
                     .on_click(cx.listener({
                         let tab = tab.clone();
@@ -3352,20 +3671,20 @@ impl HubView {
                     this.tooltip(Tooltip::text(tooltip))
                 })
                 .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-                // Tabs move within their bar; onto itself is no move.
+                // Onto itself is no move.
                 .can_drop({
                     let tab = tab.clone();
                     move |dragged, _, _| {
-                        dragged.downcast_ref::<DraggedTab>().is_some_and(|dragged| {
-                            dragged.tab != tab && strip.contains(&dragged.tab)
-                        })
+                        dragged
+                            .downcast_ref::<DraggedTab>()
+                            .is_some_and(|dragged| dragged.tab != tab)
                     }
                 })
                 .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(drop_target))
                 .on_drop(cx.listener({
                     let tab = tab.clone();
                     move |this, dragged: &DraggedTab, _, cx| {
-                        this.move_tab(&dragged.tab, Some(&tab), cx);
+                        this.move_tab(&dragged.tab, split, Some(&tab), cx);
                     }
                 }))
                 .on_click(cx.listener({
@@ -3381,7 +3700,7 @@ impl HubView {
                     div().min_w(px(0.)).child(
                         Label::new(title)
                             .size(LabelSize::Small)
-                            .color(if is_active {
+                            .color(if is_active && has_keys {
                                 Color::Default
                             } else {
                                 Color::Muted
@@ -3602,7 +3921,7 @@ impl HubView {
             self.refresh_visible_panels(cx);
         } else {
             // The keyboard may have been inside the closed panel.
-            self.focus_active_chat = true;
+            self.focus_tab = true;
         }
         self.save(cx);
         cx.notify();
@@ -3650,7 +3969,7 @@ impl HubView {
     /// Follows the active session's project; reads the disk only while visible.
     fn refresh_files(&mut self, cx: &mut Context<Self>) {
         let workspace = self
-            .active_chat
+            .active_chat()
             .as_ref()
             .map(|chat| chat.read(cx).workspace().to_path_buf());
         let visible = self.docks.is_visible(PanelKind::Files);
@@ -3665,7 +3984,7 @@ impl HubView {
     /// Follows the active session's project; reads git only while visible.
     fn refresh_diff(&mut self, cx: &mut Context<Self>) {
         let workspace = self
-            .active_chat
+            .active_chat()
             .as_ref()
             .map(|chat| chat.read(cx).workspace().to_path_buf());
         let visible = self.docks.is_visible(PanelKind::Diff);
@@ -3683,13 +4002,10 @@ impl HubView {
         self.refresh_visible_file_changes(cx);
     }
 
-    /// Reloads the change marks of the file tab on screen.
+    /// Reloads the change marks of the files on screen.
     fn refresh_visible_file_changes(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.visible_file() else {
-            return;
-        };
-        if let Some(tab) = self.file_tabs.iter().find(|tab| tab.path == path) {
-            tab.view.update(cx, |view, cx| view.refresh_changes(cx));
+        for file in self.visible_files() {
+            file.view.update(cx, |view, cx| view.refresh_changes(cx));
         }
     }
 
@@ -3782,7 +4098,7 @@ impl HubView {
                     }))
                     .on_click(cx.listener({
                         let path = path.clone();
-                        move |this, _, _, cx| this.remove_workspace(&path, cx)
+                        move |this, _, window, cx| this.remove_workspace(&path, window, cx)
                     })),
             );
 
@@ -3990,7 +4306,7 @@ impl HubView {
             let title = open
                 .as_ref()
                 .map_or_else(|| summary.title.clone(), |view| view.read(cx).title());
-            let is_active = open.is_some() && open == self.active_chat;
+            let is_active = open.is_some() && open == self.active_chat();
             rows.push(SessionRow {
                 id: ElementId::Path(summary.path.as_path().into()),
                 title,
@@ -4005,9 +4321,10 @@ impl HubView {
         rows
     }
 
-    /// ⌘1…⌘9: switches to the n-th tab.
+    /// ⌘1…⌘9: switches to the n-th tab of the split with the keyboard.
     fn select_tab(&mut self, action: &SelectTab, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tab) = self.tabs().get(action.index.saturating_sub(1)).cloned() {
+        let tabs = self.tabs(self.splits.focused());
+        if let Some(tab) = tabs.get(action.index.saturating_sub(1)).cloned() {
             self.activate_tab(&tab, window, cx);
         }
     }
@@ -4016,7 +4333,7 @@ impl HubView {
         let is_active = row
             .open_chat
             .as_ref()
-            .is_some_and(|view| self.active_chat.as_ref() == Some(view));
+            .is_some_and(|view| self.active_chat().as_ref() == Some(view));
         // A pi on another machine may work without a tab here.
         let elsewhere = row
             .file
@@ -4352,7 +4669,7 @@ impl HubView {
 
     fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.renaming.take().is_some() {
-            self.focus_active_chat = true;
+            self.focus_tab = true;
             window.refresh();
             cx.notify();
         }
@@ -4364,7 +4681,7 @@ impl HubView {
         let Some(renaming) = self.renaming.take() else {
             return;
         };
-        self.focus_active_chat = true;
+        self.focus_tab = true;
         cx.notify();
         let name = renaming.input.read(cx).text().trim().to_string();
         let row = renaming.row;
@@ -4419,35 +4736,10 @@ impl HubView {
         cx.notify();
     }
 
-    /// ⌘W: closes the tab on screen; in the file pane the file tab that has
-    /// the keyboard.
-    fn close_active_chat(&mut self, _: &CloseChat, window: &mut Window, cx: &mut Context<Self>) {
-        let pane_focused = self.file_tabs_placement == FileTabsPlacement::Pane
-            && self
-                .active_file
-                .as_ref()
-                .and_then(|path| self.file_tabs.iter().find(|tab| &tab.path == path))
-                .is_some_and(|tab| {
-                    tab.view
-                        .read(cx)
-                        .focus_handle(cx)
-                        .contains_focused(window, cx)
-                });
-        if pane_focused {
-            if let Some(path) = self.active_file.clone() {
-                self.close_file_tab(&path, window, cx);
-            }
-            return;
-        }
-        match self.shown_tab() {
-            ShownTab::Settings => self.close_settings(cx),
-            ShownTab::Search => self.close_session_search(cx),
-            ShownTab::File(path) => self.close_file_tab(&path, window, cx),
-            _ => {
-                if let Some(view) = self.active_chat.clone() {
-                    self.confirm_close(view, window, cx);
-                }
-            }
+    /// ⌘W: closes the tab on screen in the split with the keyboard.
+    fn close_active_tab(&mut self, _: &CloseChat, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.splits.front(self.splits.focused()).cloned() {
+            self.close_tab(&tab, window, cx);
         }
     }
 
@@ -4554,27 +4846,23 @@ impl HubView {
                 self.save(cx);
             }
         }
-        if self.active_chat.as_ref() == Some(view) {
-            // The neighbour in the same project takes its place, if any.
-            let next = position.and_then(|position| {
-                let chats = &self.workspaces[index].chats;
-                chats
-                    .get(position)
-                    .or_else(|| chats.last())
-                    .map(|chat| chat.view.clone())
-            });
-            // Closed from its tab while another tab is on screen: it stays,
-            // and the neighbour waits behind it.
-            let chat_shown = matches!(self.shown_tab(), ShownTab::Chat(_));
-            match next {
-                Some(next) if chat_shown => self.activate(next, cx),
-                Some(next) => self.active_chat = Some(next),
-                None => {
-                    self.active_chat = None;
-                    self.focus_active_chat = chat_shown;
-                }
-            }
+        // The neighbour in the same project and split takes its place, if any.
+        let closed = Tab::Chat(view.entity_id());
+        let split = self.splits.split_of(&closed);
+        let neighbour = position.and_then(|position| {
+            let chats = self.workspaces[index].chats.iter();
+            let tabs: Vec<Tab> = chats.map(|chat| Tab::Chat(chat.view.entity_id())).collect();
+            let (before, after) = tabs.split_at(position);
+            after
+                .iter()
+                .chain(before.iter().rev())
+                .find(|tab| self.splits.split_of(tab) == split)
+                .cloned()
+        });
+        if self.is_shown(&closed) {
+            self.notice = None;
         }
+        self.tabs_changed(neighbour.map(|neighbour| (closed, neighbour)), cx);
         // Showing the next tab takes older notices away.
         if notice.is_some() {
             self.notice = notice;
@@ -4628,12 +4916,10 @@ impl HubView {
         }
         // Close our pi process for it first (dropping the chat closes stdin).
         if let Some(view) = &row.open_chat {
-            if self.active_chat.as_ref() == Some(view) {
-                self.active_chat = None;
-            }
             if let Some(entry) = self.entry_mut(&row.workspace) {
                 entry.chats.retain(|chat| &chat.view != view);
             }
+            self.tabs_changed(None, cx);
             view.update(cx, |chat, cx| chat.discard_unsent_session(cx));
         }
         if let Some((host, there)) = remote_path::split(&file) {
@@ -5026,7 +5312,7 @@ impl HubView {
             .into_any_element()
     }
 
-    fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_settings(&mut self, _: &OpenSettings, _: &mut Window, cx: &mut Context<Self>) {
         let settings = Settings::get(cx).clone();
         let text_field =
             |value: SharedString, placeholder: &'static str, cx: &mut Context<Self>| {
@@ -5036,9 +5322,8 @@ impl HubView {
                     input
                 })
             };
-        self.search_open = false;
-        self.settings_active = true;
         if self.settings_page.is_none() {
+            self.splits.place(&Tab::Settings, self.split_for_new(false));
             self.settings_page = Some(SettingsPage {
                 ui_font: text_field(settings.ui_font_family.clone(), ".SystemUIFont", cx),
                 code_font: text_field(settings.buffer_font_family.clone(), "JetBrains Mono NL", cx),
@@ -5053,8 +5338,7 @@ impl HubView {
             self.ensure_remote_fields(cx);
         }
         self.ensure_providers(cx);
-        window.focus(&self.focus_handle);
-        cx.notify();
+        self.show_tab(&Tab::Settings, cx);
     }
 
     /// A text field for every text or number plugin setting on the page.
@@ -5133,17 +5417,10 @@ impl HubView {
         }
     }
 
-    /// Closes the Settings tab; the session behind it is on screen again.
+    /// Closes the Settings tab; the one behind it is on screen again.
     fn close_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings_page.take().is_some() {
-            self.tab_order.retain(|tab| *tab != Tab::Settings);
-            let was_on_screen = std::mem::take(&mut self.settings_active);
-            // Closed from its tab while a session is on screen: typing there
-            // goes on undisturbed.
-            if was_on_screen && !self.search_open {
-                self.focus_active_chat = true;
-            }
-            cx.notify();
+            self.tabs_changed(None, cx);
         }
     }
 
@@ -6103,18 +6380,24 @@ impl HubView {
         {
             return true;
         }
-        let file = self
-            .visible_file()
-            .and_then(|path| self.file_tabs.iter().find(|tab| tab.path == path));
-        if let Some(tab) = file
-            && tab.view.update(cx, |view, cx| view.close_popup(cx))
-        {
-            return true;
-        }
-        match self.shown_tab() {
-            ShownTab::Chat(chat) => chat.update(cx, |chat, cx| chat.close_popup(window, cx)),
-            _ => false,
-        }
+        let focused = self.splits.focused();
+        let mut shown: Vec<Tab> = Split::ALL
+            .iter()
+            .filter_map(|split| self.splits.front(*split).cloned())
+            .collect();
+        // The split with the keyboard first.
+        shown.sort_by_key(|tab| self.splits.split_of(tab) != focused);
+        shown.iter().any(|tab| match tab {
+            Tab::Chat(id) => self
+                .chat_of_tab(*id)
+                .is_some_and(|(_, chat)| chat.update(cx, |chat, cx| chat.close_popup(window, cx))),
+            Tab::File(path) => self
+                .file_tabs
+                .iter()
+                .find(|file| file.path == *path)
+                .is_some_and(|file| file.view.update(cx, |view, cx| view.close_popup(cx))),
+            Tab::Terminal(_) | Tab::Search | Tab::Settings => false,
+        })
     }
 
     fn close_update_popover(&mut self, cx: &mut Context<Self>) {
@@ -6663,7 +6946,8 @@ impl HubView {
             Color::Muted
         };
 
-        let (breadcrumb, status) = match &self.active_chat {
+        let active_chat = self.active_chat();
+        let (breadcrumb, status) = match &active_chat {
             Some(chat) => {
                 let chat = chat.read(cx);
                 let workspace = chat.workspace();
@@ -6736,13 +7020,24 @@ impl HubView {
                 None,
             ),
         };
-        let page_title = match self.shown_tab() {
-            ShownTab::Settings => Some(t!("titlebar-settings")),
-            ShownTab::Search => Some(t!("titlebar-search")),
-            ShownTab::File(path) => Some(sessions::display_path(&path)),
-            _ => None,
+        // The session stays in the title while it is on screen in any split.
+        let chat_shown = active_chat
+            .as_ref()
+            .is_some_and(|chat| self.is_shown(&Tab::Chat(chat.entity_id())));
+        let page = self
+            .splits
+            .front(self.splits.focused())
+            .filter(|_| !chat_shown);
+        let page_title = match page {
+            Some(Tab::Settings) => Some(t!("titlebar-settings")),
+            Some(Tab::Search) => Some(t!("titlebar-search")),
+            Some(Tab::File(path)) => Some(sessions::display_path(path)),
+            Some(Tab::Terminal(id)) => self
+                .terminal(*id)
+                .map(|terminal| self.terminal_title(terminal.read(cx))),
+            Some(Tab::Chat(_)) | None => None,
         };
-        let file_shown = matches!(self.shown_tab(), ShownTab::File(_));
+        let file_shown = matches!(page, Some(Tab::File(_) | Tab::Terminal(_)));
         let (breadcrumb, status) = if let Some(title) = page_title {
             (
                 Label::new(title)
@@ -6872,18 +7167,24 @@ impl HubView {
                     .children(plugin_statuses)
                     .children(status)
                     .children(self.render_update_chip(cx))
-                    .when_some(
-                        (!file_shown).then(|| self.active_chat.clone()).flatten(),
-                        |this, chat| {
-                            this.child(
-                                IconButton::new("session-tree", IconName::ListTree)
-                                    .tooltip(Tooltip::with_keys(t!("titlebar-session-tree"), "⌘⇧T"))
-                                    .on_click(move |_, window, cx| {
-                                        chat.update(cx, |chat, cx| chat.toggle_tree(window, cx))
-                                    }),
-                            )
-                        },
-                    )
+                    .when(!self.workspaces.is_empty(), |this| {
+                        this.child(
+                            IconButton::new("new-terminal", IconName::Terminal)
+                                .tooltip(Tooltip::with_keys(t!("terminal-new"), "⌃`"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.new_terminal(&NewTerminal, window, cx)
+                                })),
+                        )
+                    })
+                    .when_some(active_chat.filter(|_| !file_shown), |this, chat| {
+                        this.child(
+                            IconButton::new("session-tree", IconName::ListTree)
+                                .tooltip(Tooltip::with_keys(t!("titlebar-session-tree"), "⌘⇧T"))
+                                .on_click(move |_, window, cx| {
+                                    chat.update(cx, |chat, cx| chat.toggle_tree(window, cx))
+                                }),
+                        )
+                    })
                     .when(!file_shown, |this| {
                         this.child({
                             let expanded = cx.global::<DetailsExpanded>().expanded;
@@ -7057,25 +7358,26 @@ impl Render for HubView {
         if let Some(chat) = self.pending_reload.take() {
             self.confirm_reload_session(chat, window, cx);
         }
-        if std::mem::take(&mut self.focus_active_file) {
-            self.focus_file(window, cx);
-        }
-        if std::mem::take(&mut self.focus_active_chat) {
-            match self.shown_tab() {
-                ShownTab::File(_) => self.focus_file(window, cx),
-                ShownTab::Chat(_) => match &self.active_chat {
-                    Some(chat) => window.focus(&chat.read(cx).composer_focus_handle(cx)),
-                    // Keep hub shortcuts (⌘N, ⌘1…) working without a chat.
-                    None => window.focus(&self.focus_handle),
-                },
-                ShownTab::Settings | ShownTab::Search | ShownTab::None => {
-                    window.focus(&self.focus_handle)
+        if std::mem::take(&mut self.focus_tab) {
+            self.focus_shown_tab(window, cx);
+            // The one that had the keyboard draws its cursor as an outline
+            // now; its last frame would be reused.
+            for terminal in &self.terminals {
+                terminal.view.update(cx, |_, cx| cx.notify());
+            }
+        } else {
+            // A click or a dialog may have moved the keyboard. This looks at
+            // the last frame, so not while a tab is about to get it: it may
+            // have been in the other split there.
+            for split in Split::ALL {
+                if self.split_focus[split as usize].contains_focused(window, cx) {
+                    self.splits.focus(split);
                 }
             }
         }
 
         // Panels follow the active session, wherever it was switched.
-        let active_id = self.active_chat.as_ref().map(|chat| chat.entity_id());
+        let active_id = self.active_chat().as_ref().map(|chat| chat.entity_id());
         if self.panels_follow != active_id {
             self.panels_follow = active_id;
             cx.defer_in(window, |this, _, cx| this.refresh_visible_panels(cx));
@@ -7117,46 +7419,15 @@ impl Render for HubView {
                 )
         });
 
-        // Only the file tab on screen watches its file for changes.
-        let visible_file = self.visible_file();
-        for tab in &self.file_tabs {
-            let shown = visible_file.as_deref() == Some(tab.path.as_path());
-            tab.view.update(cx, |view, cx| view.set_shown(shown, cx));
+        // Only files on screen are watched for changes.
+        for file in &self.file_tabs {
+            let shown = self.is_shown(&Tab::File(file.path.clone()));
+            file.view.update(cx, |view, cx| view.set_shown(shown, cx));
         }
 
-        // Cached: sidebar ticks and hub updates reuse the chat's last frame
-        // unless the chat itself was notified.
-        let main = match self.shown_tab() {
-            ShownTab::Settings => match self.settings_page.as_ref() {
-                Some(page) => self.render_settings_page(page, cx),
-                None => self.render_placeholder(cx).into_any_element(),
-            },
-            ShownTab::Search => match self.render_search_page(cx) {
-                Some(search_page) => search_page,
-                None => self.render_placeholder(cx).into_any_element(),
-            },
-            ShownTab::File(path) => match self.file_tabs.iter().find(|tab| tab.path == path) {
-                Some(tab) => div()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .child(
-                        AnyView::from(tab.view.clone())
-                            .cached(StyleRefinement::default().size_full()),
-                    )
-                    .into_any_element(),
-                None => self.render_placeholder(cx).into_any_element(),
-            },
-            ShownTab::Chat(chat) => div()
-                .flex_1()
-                .min_h(px(0.))
-                .child(AnyView::from(chat).cached(StyleRefinement::default().size_full()))
-                .into_any_element(),
-            ShownTab::None => match self.installation(cx) {
-                InstallationState::Failed(error) => self.render_pi_setup(&error.clone(), cx),
-                _ => self.render_placeholder(cx).into_any_element(),
-            },
-        };
-
+        let notice = notice.map(|notice| notice.into_any_element());
+        let first_split = self.render_split(Split::First, notice, viewport_width, cx);
+        let second_split = self.render_split(Split::Second, None, viewport_width, cx);
         let status_bar = self.render_status_bar(corners, cx);
         let mut dock_corners = corners;
         if status_bar.is_some() {
@@ -7171,7 +7442,8 @@ impl Render for HubView {
                 .track_focus(&self.focus_handle)
                 .on_action(cx.listener(Self::prompt_add_workspace))
                 .on_action(cx.listener(Self::new_chat))
-                .on_action(cx.listener(Self::close_active_chat))
+                .on_action(cx.listener(Self::new_terminal))
+                .on_action(cx.listener(Self::close_active_tab))
                 .on_action(cx.listener(Self::run_plugin_command))
                 .on_action(cx.listener(Self::toggle_details))
                 .on_action(cx.listener(Self::select_tab))
@@ -7212,18 +7484,18 @@ impl Render for HubView {
                             this.docks.dock_mut(side).width =
                                 width.clamp(side.min_width(), side.max_width());
                         }
-                        Resize::FilePane => {
+                        Resize::Split => {
                             let left_width = this.shown_dock_width(DockSide::Left);
                             let right_width = this.shown_dock_width(DockSide::Right);
                             let dragged = viewport_width - x - right_width;
-                            this.file_pane_width = Some(effective_file_pane_width(
+                            this.split_width = Some(effective_split_width(
                                 Some(dragged),
                                 viewport_width,
                                 left_width,
                                 right_width,
                                 MAIN_MIN_WIDTH,
-                                FILE_PANE_MIN_WIDTH,
-                                FILE_PANE_MAX_WIDTH,
+                                SPLIT_MIN_WIDTH,
+                                SPLIT_MAX_WIDTH,
                             ));
                         }
                     }
@@ -7272,16 +7544,8 @@ impl Render for HubView {
                         .flex_1()
                         .min_h(px(0.))
                         .children(self.render_dock(DockSide::Left, dock_corners, cx))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .h_full()
-                                .children(self.render_tab_bar(cx))
-                                .children(notice)
-                                .child(main),
-                        )
-                        .children(self.render_file_pane(dock_corners, viewport_width, cx))
+                        .children(first_split)
+                        .children(second_split)
                         .children(self.render_dock(DockSide::Right, dock_corners, cx)),
                 )
                 .children(status_bar)
@@ -7434,26 +7698,26 @@ fn load_docks(path: &Path) -> Docks {
         .unwrap_or_default()
 }
 
-/// The width the file pane was dragged to, in pixels; `None` when it was
-/// never dragged and splits the room beside the docks with the main column.
-fn load_file_pane_width(path: &Path) -> Option<f32> {
+/// The width the second split was dragged to, in pixels; `None` when it was
+/// never dragged and shares the room beside the docks with the first.
+fn load_split_width(path: &Path) -> Option<f32> {
     fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|state| state.get("filePaneWidth").and_then(parse_file_pane_width))
+        .and_then(|state| state.get("filePaneWidth").and_then(parse_split_width))
 }
 
-fn parse_file_pane_width(value: &Value) -> Option<f32> {
+fn parse_split_width(value: &Value) -> Option<f32> {
     let width = value.as_f64()? as f32;
     width
         .is_finite()
-        .then(|| width.clamp(FILE_PANE_MIN_WIDTH, FILE_PANE_MAX_WIDTH))
+        .then(|| width.clamp(SPLIT_MIN_WIDTH, SPLIT_MAX_WIDTH))
 }
 
-/// Width of the file pane, in pixels: half the room beside the docks when
-/// nothing was dragged, else the dragged width. The main column keeps at least
+/// Width of the second split, in pixels: half the room beside the docks when
+/// nothing was dragged, else the dragged width. The first split keeps at least
 /// `main_min` while there is room for it.
-fn effective_file_pane_width(
+fn effective_split_width(
     saved: Option<f32>,
     viewport_width: f32,
     left_dock_width: f32,
@@ -7656,32 +7920,26 @@ mod tests {
     }
 
     #[test]
-    fn file_pane_width_is_clamped_when_read() {
-        assert_eq!(parse_file_pane_width(&json!(480.)), Some(480.));
-        assert_eq!(
-            parse_file_pane_width(&json!(10.)),
-            Some(FILE_PANE_MIN_WIDTH)
-        );
-        assert_eq!(
-            parse_file_pane_width(&json!(1e30)),
-            Some(FILE_PANE_MAX_WIDTH)
-        );
-        assert_eq!(parse_file_pane_width(&json!(1e300)), None);
-        assert_eq!(parse_file_pane_width(&json!("520")), None);
-        assert_eq!(parse_file_pane_width(&json!(null)), None);
+    fn split_width_is_clamped_when_read() {
+        assert_eq!(parse_split_width(&json!(480.)), Some(480.));
+        assert_eq!(parse_split_width(&json!(10.)), Some(SPLIT_MIN_WIDTH));
+        assert_eq!(parse_split_width(&json!(1e30)), Some(SPLIT_MAX_WIDTH));
+        assert_eq!(parse_split_width(&json!(1e300)), None);
+        assert_eq!(parse_split_width(&json!("520")), None);
+        assert_eq!(parse_split_width(&json!(null)), None);
     }
 
     #[test]
-    fn file_pane_splits_the_room_with_main_by_default() {
+    fn splits_share_the_room_by_default() {
         let width = |saved, viewport, left, right| {
-            effective_file_pane_width(
+            effective_split_width(
                 saved,
                 viewport,
                 left,
                 right,
                 MAIN_MIN_WIDTH,
-                FILE_PANE_MIN_WIDTH,
-                FILE_PANE_MAX_WIDTH,
+                SPLIT_MIN_WIDTH,
+                SPLIT_MAX_WIDTH,
             )
         };
         // Left 272 + right 360 on 1264 leaves 632, split 316/316.

@@ -19,6 +19,7 @@ menu-show-all = Mostrar tudo
 menu-quit = Sair do Pi GPUI
 menu-file = Arquivo
 menu-new-session = Nova sessão
+menu-new-terminal = Novo terminal
 menu-close-session = Fechar sessão
 menu-reload-sessions = Recarregar as sessões do projeto
 menu-reload-all-sessions = Recarregar todas as sessões
@@ -86,6 +87,13 @@ hub-add-project = Adicionar projeto
 hub-new-session = Nova sessão
 hub-close-question = Fechar “{ $title }”?
 hub-close-about = O pi ainda está trabalhando nesta sessão. Fechar interrompe o trabalho. A sessão em si é mantida.
+hub-close-project-question = Fechar “{ $project }”?
+hub-close-project-commands = Ainda em execução nos terminais dele: { $commands }.
+hub-close-project-edits = { $count ->
+    [one] { $count } arquivo tem alterações não salvas.
+    [many] { $count } de arquivos têm alterações não salvas.
+   *[other] { $count } arquivos têm alterações não salvas.
+}
 hub-close = Fechar
 hub-stop-pi = Parar o pi
 hub-stop-question = Parar o pi em "{ $title }"?
@@ -161,6 +169,7 @@ hub-add = Adicionar
 hub-picker-failed = Não foi possível abrir o seletor de pastas: { $error }
 hub-project-still-running = Ainda há trabalho em andamento em “{ $project }”. Pare-o antes de remover o projeto.
 hub-add-a-project-first = Adicione um projeto primeiro.
+hub-session-not-listed = Esta sessão não está na barra lateral.
 hub-another-app = outro aplicativo
 hub-open-elsewhere = Esta sessão está aberta em { $holder }. Feche-a lá primeiro: o pi não protege um arquivo de sessão contra dois escritores ao mesmo tempo.
 hub-pi-being-checked = O pi ainda está sendo verificado; tente de novo em instantes.
@@ -350,6 +359,8 @@ chat-complete = Completar
 chat-run = Executar
 chat-add-the-skill = Adicionar o skill
 chat-add-the-file = Adicionar o arquivo
+chat-refer-to-the-session = Fazer referência à sessão
+chat-session-not-read = Não foi possível ler a sessão { $session }: { $error }
 chat-loading-files = Carregando arquivos…
 chat-close = Fechar
 chat-loading-the-session-tree = Carregando a árvore da sessão…
@@ -1049,3 +1060,12 @@ machine-pi-gone = O pi parou enquanto não havia conexão, por exemplo porque a 
 machine-pi-taken = Esta sessão foi aberta em outra janela ou em outro computador.
 machine-wrong-project = Este projeto está em uma máquina que não aparece mais em nenhuma configuração.
 pi-not-found-there = O pi não foi encontrado em { $host }. Instale-o lá ou informe o caminho nas configurações.
+
+terminal-new = Novo terminal
+terminal-close = Fechar terminal
+terminal-close-question = Fechar o terminal com “{ $command }”?
+terminal-close-about = O comando ainda está em execução. Ele para quando o terminal é fechado.
+terminal-add-to-message = Adicionar à mensagem
+terminal-needs-session = Abra uma sessão primeiro. O texto vai para a mensagem dela.
+terminal-ended = O shell terminou com o código { $code }.
+terminal-failed = Não foi possível iniciar o terminal: { $error }

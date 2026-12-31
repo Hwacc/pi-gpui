@@ -19,6 +19,7 @@ menu-show-all = Паказаць усе
 menu-quit = Выйсці з Pi GPUI
 menu-file = Файл
 menu-new-session = Новая сесія
+menu-new-terminal = Новы тэрмінал
 menu-close-session = Закрыць сесію
 menu-reload-sessions = Перазагрузіць сесіі праекта
 menu-reload-all-sessions = Перазагрузіць усе сесіі
@@ -86,6 +87,14 @@ hub-add-project = Дадаць праект
 hub-new-session = Новая сесія
 hub-close-question = Закрыць «{ $title }»?
 hub-close-about = pi яшчэ працуе ў гэтай сесіі. Калі яе закрыць, праца спыніцца. Сама сесія захаваецца.
+hub-close-project-question = Закрыць «{ $project }»?
+hub-close-project-commands = У яго тэрміналах яшчэ выконваецца: { $commands }.
+hub-close-project-edits = { $count ->
+    [one] Незахаваныя змены ў { $count } файле.
+    [few] Незахаваныя змены ў { $count } файлах.
+    [many] Незахаваныя змены ў { $count } файлах.
+   *[other] Незахаваныя змены ў { $count } файлах.
+}
 hub-close = Закрыць
 hub-stop-pi = Спыніць pi
 hub-stop-question = Спыніць pi у «{ $title }»?
@@ -162,6 +171,7 @@ hub-add = Дадаць
 hub-picker-failed = Не ўдалося адкрыць выбар тэчкі: { $error }
 hub-project-still-running = У «{ $project }» яшчэ ідзе праца. Спыніце яе, перш чым прыбіраць праект.
 hub-add-a-project-first = Спачатку дадайце праект.
+hub-session-not-listed = Гэтай сесіі няма на бакавой панэлі.
 hub-another-app = іншай праграме
 hub-open-elsewhere = Гэта сесія адкрыта ў { $holder }. Спачатку закрыйце яе там: pi не абараняе файл сесіі ад запісу з двух месцаў.
 hub-pi-being-checked = pi яшчэ правяраецца, паспрабуйце праз пару секунд.
@@ -354,6 +364,8 @@ chat-complete = Дапоўніць
 chat-run = Выканаць
 chat-add-the-skill = Дадаць скіл
 chat-add-the-file = Дадаць файл
+chat-refer-to-the-session = Спаслацца на сесію
+chat-session-not-read = Не ўдалося прачытаць сесію { $session }: { $error }
 chat-loading-files = Загрузка файлаў…
 chat-close = Закрыць
 chat-loading-the-session-tree = Загрузка дрэва сесіі…
@@ -1060,3 +1072,12 @@ machine-pi-gone = pi спыніўся, пакуль не было сувязі, 
 machine-pi-taken = Гэтая сесія адкрыта ў іншым акне або на іншым камп’ютары.
 machine-wrong-project = Гэты праект на машыне, якой больш няма ні ў адным сетапе.
 pi-not-found-there = На { $host } не знойдзены pi. Усталюйце яго там або пазначце шлях у наладах.
+
+terminal-new = Новы тэрмінал
+terminal-close = Закрыць тэрмінал
+terminal-close-question = Закрыць тэрмінал з «{ $command }»?
+terminal-close-about = Каманда яшчэ выконваецца. Разам з тэрміналам яна спыніцца.
+terminal-add-to-message = Дадаць у паведамленне
+terminal-needs-session = Спачатку адкрыйце сесію. Тэкст трапіць у яе паведамленне.
+terminal-ended = Абалонка завяршылася з кодам { $code }.
+terminal-failed = Не ўдалося запусціць тэрмінал: { $error }
