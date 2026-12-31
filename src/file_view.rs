@@ -167,13 +167,8 @@ struct TextRows {
 }
 
 impl TextRows {
-    /// Splits and highlights `text`; slow for large files, so it runs in the
-    /// background.
-    fn new(text: &str, language: Option<&str>, colors: &SyntaxColors) -> Self {
-        Self::at(text, language, colors, RowWidth::Unwrapped)
-    }
-
-    /// Like [`Self::new`], with the rows cut for `width`.
+    /// Splits and highlights `text` into rows that fit `width`; slow for large
+    /// files, so it runs in the background.
     fn at(text: &str, language: Option<&str>, colors: &SyntaxColors, width: RowWidth) -> Self {
         let highlight =
             crate::highlight::highlight_uncached(text, language, colors).unwrap_or_default();
@@ -2541,7 +2536,12 @@ mod tests {
             let Preview::Text(text, utf8) = read_preview(&file) else {
                 panic!("{name} is not text");
             };
-            let text_rows = TextRows::new(&text, Some("txt"), &SyntaxColors::github_dark());
+            let text_rows = TextRows::at(
+                &text,
+                Some("txt"),
+                &SyntaxColors::github_dark(),
+                RowWidth::Unwrapped,
+            );
             assert_eq!(utf8, name != "latin1.txt", "{name}");
             assert_eq!(text_rows.rows, rows.to_vec(), "{name}");
             assert_eq!(text_rows.spans.len(), rows.len(), "{name}");
@@ -3080,7 +3080,12 @@ mod tests {
         let long = "x".repeat(MAX_ROW_BYTES + 1);
         let text = format!("first\n{long}\nlast");
         assert_eq!(numbers(&text), [Some(1), Some(2), None, Some(3)]);
-        let rows = TextRows::new(&text, Some("txt"), &SyntaxColors::github_dark());
+        let rows = TextRows::at(
+            &text,
+            Some("txt"),
+            &SyntaxColors::github_dark(),
+            RowWidth::Unwrapped,
+        );
         assert_eq!(*rows.line_numbers, [Some(1), Some(2), None, Some(3)]);
         assert_eq!(rows.line_count, 3);
     }
@@ -3124,7 +3129,7 @@ mod tests {
     #[test]
     fn a_file_opens_a_few_rows_above_its_line() {
         let colors = SyntaxColors::github_dark();
-        let rows = |text: &str| TextRows::new(text, None, &colors);
+        let rows = |text: &str| TextRows::at(text, None, &colors, RowWidth::Unwrapped);
         let short = rows(&"x\n".repeat(20));
         assert_eq!(first_row_to_show(&short, 10), 6);
         assert_eq!(first_row_to_show(&short, 2), 0);
@@ -3175,23 +3180,27 @@ mod tests {
         // Cyrillic and accented letters take one cell, like ASCII.
         assert_eq!(display_cells("привет"), 6);
         assert_eq!(display_cells("café"), 4);
-        let rows = TextRows::new("ab\n\tindented\n", None, &colors);
+        let rows = TextRows::at("ab\n\tindented\n", None, &colors, RowWidth::Unwrapped);
         assert_eq!((rows.widest_row, rows.widest_cells), (1, 12));
         // A long Russian comment is narrower than a longer line of code.
-        let rows = TextRows::new(
+        let rows = TextRows::at(
             &format!("// {}\n{}\n", "ж".repeat(30), "x".repeat(40)),
             None,
             &colors,
+            RowWidth::Unwrapped,
         );
         assert_eq!((rows.widest_row, rows.widest_cells), (1, 40));
         let long = "x".repeat(MAX_ROW_BYTES + 10);
-        let rows = TextRows::new(&long, None, &colors);
+        let rows = TextRows::at(&long, None, &colors, RowWidth::Unwrapped);
         assert_eq!(rows.rows.len(), 2);
         assert_eq!((rows.widest_row, rows.widest_cells), (0, MAX_ROW_BYTES));
         let cjk = "日".repeat(700);
-        let rows = TextRows::new(&cjk, None, &colors);
+        let rows = TextRows::at(&cjk, None, &colors, RowWidth::Unwrapped);
         assert_eq!(rows.widest_cells, 666 * 2);
-        assert_eq!(TextRows::new("", None, &colors).widest_cells, 0);
+        assert_eq!(
+            TextRows::at("", None, &colors, RowWidth::Unwrapped).widest_cells,
+            0
+        );
     }
 
     #[test]
