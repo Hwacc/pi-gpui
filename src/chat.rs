@@ -359,6 +359,10 @@ pub enum ChatEvent {
     UsageChanged,
     /// pi finished all automatic work; the session file is up to date.
     Settled,
+    /// pi has nothing more to do after a run that the person did not stop.
+    Finished,
+    /// pi waits for an answer to a question of an extension.
+    Asks,
     /// `&` was typed: the sessions of every project are wanted.
     WantsSessions,
     /// A `&session` in a message was clicked; this is its id.
@@ -787,6 +791,8 @@ pub struct ChatView {
     /// pi may be in the middle of its work when this window comes to it:
     /// what it says waits for the history in `held`.
     catching_up: bool,
+    /// A run has begun whose end was not reported with `Finished` yet.
+    unreported_run: bool,
     held: Vec<Value>,
     /// Attachments and skills of a message on their way to the machine.
     preparing: bool,
@@ -1086,6 +1092,7 @@ impl ChatView {
             offline: None,
             continues_after_gap: false,
             catching_up: false,
+            unreported_run: false,
             held: Vec::new(),
             preparing: false,
             _prepare_task: Task::ready(()),
@@ -1474,6 +1481,32 @@ impl ChatView {
         self.session_name.is_some()
     }
 
+    /// What the last answer says, and whether it ended with an error.
+    pub fn outcome(&self) -> (String, bool) {
+        if matches!(self.connection, Connection::Exited(_)) {
+            return (String::new(), true);
+        }
+        self.rows
+            .iter()
+            .rev()
+            .find_map(|row| match row {
+                Row::Assistant { text, error, .. } => Some(match error {
+                    Some(error) => (error.to_string(), true),
+                    None => (text.clone(), false),
+                }),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// The question pi waits on.
+    pub fn question(&self) -> Option<String> {
+        match self.rows.get(self.dialog.as_ref()?.row())? {
+            Row::Dialog(dialog) => Some(dialog.title.clone()),
+            _ => None,
+        }
+    }
+
     pub fn title(&self) -> String {
         if let Some(name) = &self.session_name {
             return name.clone();
@@ -1494,6 +1527,7 @@ impl ChatView {
     /// extensions, skills and settings. The transcript is read again from
     /// the session file; the composer keeps its text.
     pub fn restart(&mut self, installation: Installation, cx: &mut Context<Self>) {
+        self.unreported_run = false;
         // Stop reading the old pi first: its exit must not show as a failure.
         self._events_task = Task::ready(());
         self.connection = Connection::Failed(String::new());
@@ -2056,6 +2090,7 @@ impl ChatView {
 
     fn apply_batch(&mut self, batch: Vec<JsonlMessage>, cx: &mut Context<Self>) {
         let previous_len = self.rows.len();
+        let question_before = self.dialog.as_ref().map(|dialog| dialog.id().to_string());
         let summary_before = (self.is_running(), self.title(), self.session_file.clone());
         let usage_before = (
             self.model.clone(),
@@ -2128,6 +2163,15 @@ impl ChatView {
             cx.emit(ChatEvent::Settled);
         }
         self.send_queued(cx);
+        // A message that waited goes on with the work.
+        if self.unreported_run && !self.running && !self.pending_prompt {
+            self.unreported_run = false;
+            cx.emit(ChatEvent::Finished);
+        }
+        let question = self.dialog.as_ref().map(|dialog| dialog.id());
+        if question.is_some() && question != question_before.as_deref() {
+            cx.emit(ChatEvent::Asks);
+        }
         cx.notify();
     }
 
@@ -2214,6 +2258,7 @@ impl ChatView {
             "response" => self.apply_response(record, changed, cx),
             "agent_start" => {
                 self.running = true;
+                self.unreported_run = true;
                 self.pending_prompt = false;
             }
             "agent_settled" => {
@@ -2224,6 +2269,9 @@ impl ChatView {
                     _ => None,
                 });
                 self.queue_held = record["aborted"].as_bool() == Some(true) || failed == Some(true);
+                if record["aborted"].as_bool() == Some(true) {
+                    self.unreported_run = false;
+                }
                 self.close_dialog(dialog::DialogState::Closed, changed, cx);
                 self.queued_dialog_answer = None;
                 self.finish_streaming(changed);
@@ -2545,6 +2593,7 @@ impl ChatView {
                 self.model = ModelInfo::from_value(&data["model"]);
                 self.thinking_level = data["thinkingLevel"].as_str().map(str::to_string);
                 self.running = data["isStreaming"].as_bool().unwrap_or(false);
+                self.unreported_run |= self.running;
                 self.session_name = data["sessionName"].as_str().map(str::to_string);
                 if let Some(file) = data["sessionFile"].as_str() {
                     let file = remote_path::beside(&self.workspace, file);

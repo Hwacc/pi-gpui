@@ -724,6 +724,11 @@ settings-status-bar = ステータスバー
 settings-status-bar-about = ウインドウ下部のバー。モデル、コンテキスト、プランの上限を表示します。
 settings-status-bar-show = 表示
 settings-status-bar-hide = 非表示
+settings-notifications = 通知
+settings-notifications-about = 別のウィンドウを見ている間、システムから通知します。
+settings-notifications-all = 完了時と質問時
+settings-notifications-questions = 質問時のみ
+settings-notifications-off = オフ
 settings-fonts = フォント
 settings-interface-font = インターフェースフォント
 settings-interface-font-about = インターフェース全体のフォントファミリー。".SystemUIFont" はシステムフォントです。
@@ -1081,3 +1086,9 @@ task-session-outside = このファイルはこのセッションのものでは
 task-session-unreadable = セッションを読み込めません：{ $error }
 
 terminal-find-placeholder = このターミナル内を検索…
+
+## Notifications of the system
+
+notification-done = { $project } · 完了
+notification-failed = { $project } · エラーで停止しました
+notification-asks = { $project } · 回答を待っています

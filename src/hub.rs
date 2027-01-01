@@ -35,8 +35,8 @@ use crate::remote_path;
 use crate::session_refs::{self, KnownSessions, SessionRef};
 use crate::sessions::{self, SessionSummary};
 use crate::settings::{
-    self, AutoUpdate, BuiltinTheme, FileTabsPlacement, SendKey, Settings, StatusBar, ThemeChoice,
-    ThemeMode,
+    self, AutoUpdate, BuiltinTheme, FileTabsPlacement, Notifications, SendKey, Settings, StatusBar,
+    ThemeChoice, ThemeMode,
 };
 use crate::setups::{self, PiSetup, SetupKey};
 use crate::terminal::{TerminalEvent, TerminalView};
@@ -79,6 +79,7 @@ actions!(
 mod folder_picker;
 mod login;
 mod machine_panel;
+mod notify;
 mod remote_setups;
 mod search;
 mod setups_page;
@@ -599,6 +600,10 @@ pub struct HubView {
     machine_watches: HashMap<String, Task<()>>,
     /// The sessions on each machine where pi worked when it last told.
     working_elsewhere: HashMap<String, HashSet<PathBuf>>,
+    /// What those did when their machine was last heard, for notifications.
+    activities_elsewhere: HashMap<String, HashMap<PathBuf, crate::machine::Activity>>,
+    /// The person looks at the app, so the system need not tell anything.
+    window_active: bool,
     /// Closed before pi wrote their file, so no list has them yet.
     left_sessions: Vec<LeftSession>,
     /// The person was told once that a closed tab does not stop pi there.
@@ -679,9 +684,11 @@ impl HubView {
         .detach();
         // Installed or updated pi in a terminal? Coming back checks again.
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+            this.window_active = window.is_window_active();
             if !window.is_window_active() {
                 return;
             }
+            crate::notifications::clear();
             crate::composer_keys::refresh(cx);
             let failed: Vec<SetupKey> = this
                 .setups
@@ -892,6 +899,8 @@ impl HubView {
             known_setups: Settings::get(cx).all_setups().cloned().collect(),
             machine_watches: HashMap::new(),
             working_elsewhere: HashMap::new(),
+            activities_elsewhere: HashMap::new(),
+            window_active: window.is_window_active(),
             left_sessions: Vec::new(),
             knows_pi_goes_on: false,
             links: HashMap::new(),
@@ -1424,8 +1433,15 @@ impl HubView {
         cx: &mut Context<Self>,
     ) {
         match event {
-            PluginEvent::Notify { message, color } => {
+            PluginEvent::Notify {
+                message,
+                color,
+                system,
+            } => {
                 self.notice = Some((message.clone(), *color));
+                if let Some(plugin) = system {
+                    self.notify_from_plugin(plugin, message, cx);
+                }
                 cx.notify();
             }
             PluginEvent::Request(request) => self.handle_plugin_request(request.clone(), cx),
@@ -2898,6 +2914,8 @@ impl HubView {
                 }
                 self.publish_sessions(cx);
             }
+            ChatEvent::Finished => self.notify_about_chat(&chat, false, cx),
+            ChatEvent::Asks => self.notify_about_chat(&chat, true, cx),
             ChatEvent::OpenReference(id) => self.open_reference(id, cx),
             ChatEvent::NewSession => {
                 let workspace = chat.read(cx).workspace().to_path_buf();
@@ -5776,6 +5794,20 @@ impl HubView {
                 .collect(),
             cx,
         );
+        let notifications_control = segmented(
+            "notifications",
+            Notifications::OPTIONS
+                .into_iter()
+                .map(|option| {
+                    (
+                        json!(option.setting()),
+                        option.label(),
+                        current.notifications == option,
+                    )
+                })
+                .collect(),
+            cx,
+        );
         let auto_update_control = segmented(
             "auto_update",
             AutoUpdate::OPTIONS
@@ -6168,6 +6200,11 @@ impl HubView {
             t!("settings-status-bar").into(),
             t!("settings-status-bar-about").into(),
             status_bar_control,
+        ));
+        rows.push(row(
+            t!("settings-notifications").into(),
+            t!("settings-notifications-about").into(),
+            notifications_control,
         ));
         sections.push(section(t!("settings-appearance").into(), rows));
         let rows = vec![

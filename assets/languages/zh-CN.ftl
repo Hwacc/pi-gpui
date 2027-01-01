@@ -697,6 +697,11 @@ settings-status-bar = 状态栏
 settings-status-bar-about = 窗口底部的状态栏，显示模型、上下文和套餐限额。
 settings-status-bar-show = 显示
 settings-status-bar-hide = 隐藏
+settings-notifications = 通知
+settings-notifications-about = 当你在看其他窗口时，由系统发出。
+settings-notifications-all = 完成时和提问时
+settings-notifications-questions = 仅提问时
+settings-notifications-off = 关闭
 settings-fonts = 字体
 settings-interface-font = 界面字体
 settings-interface-font-about = 整个界面使用的字体。".SystemUIFont" 表示系统字体。
@@ -1035,3 +1040,9 @@ task-session-outside = 该文件不属于此会话，因此不会显示。
 task-session-unreadable = 无法读取会话：{ $error }
 
 terminal-find-placeholder = 在此终端中查找…
+
+## Notifications of the system
+
+notification-done = { $project } · 已完成
+notification-failed = { $project } · 因错误停止
+notification-asks = { $project } · 等待你的回答

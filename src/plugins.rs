@@ -169,6 +169,9 @@ pub enum PluginEvent {
     Notify {
         message: String,
         color: Color,
+        /// Also as a notification of the system, from the plugin of this
+        /// name, while the person is in another window.
+        system: Option<String>,
     },
 }
 
@@ -358,6 +361,7 @@ impl PluginRegistry {
             cx.emit(PluginEvent::Notify {
                 message: t!("plugin-not-loaded", errors = errors.join("; ")),
                 color: Color::Warning,
+                system: None,
             });
         }
         cx.notify();
@@ -1096,6 +1100,13 @@ impl PluginRegistry {
             "notify" => cx.emit(PluginEvent::Notify {
                 message: params["message"].as_str().unwrap_or_default().to_string(),
                 color: tone_color(params["tone"].as_str()),
+                system: (params["system"] == true).then(|| {
+                    self.plugins
+                        .iter()
+                        .find(|plugin| plugin.id == *plugin_id)
+                        .map_or(plugin_id, |plugin| &plugin.name)
+                        .to_string()
+                }),
             }),
             "view.frame" => self.apply_frame(plugin_id, params, cx),
             "prompt.input" => self.open_prompt(plugin_id, params, false, cx),
@@ -1156,6 +1167,7 @@ impl PluginRegistry {
         cx.emit(PluginEvent::Notify {
             message,
             color: Color::Error,
+            system: None,
         });
     }
 }

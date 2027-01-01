@@ -747,6 +747,11 @@ settings-status-bar = Barra de status
 settings-status-bar-about = A barra inferior com o modelo, o contexto e os limites do seu plano.
 settings-status-bar-show = Mostrar
 settings-status-bar-hide = Ocultar
+settings-notifications = Notificações
+settings-notifications-about = Do sistema, enquanto você olha outra janela.
+settings-notifications-all = Ao terminar e em perguntas
+settings-notifications-questions = Só em perguntas
+settings-notifications-off = Desativadas
 settings-fonts = Fontes
 settings-interface-font = Fonte da interface
 settings-interface-font-about = Família de fonte de toda a interface. ".SystemUIFont" é a do sistema.
@@ -1109,3 +1114,9 @@ task-session-outside = Este arquivo não é desta sessão, por isso não é most
 task-session-unreadable = Não foi possível ler a sessão: { $error }
 
 terminal-find-placeholder = Buscar neste terminal…
+
+## Notifications of the system
+
+notification-done = { $project } · pronto
+notification-failed = { $project } · parou com um erro
+notification-asks = { $project } · aguarda sua resposta

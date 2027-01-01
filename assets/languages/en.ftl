@@ -757,6 +757,11 @@ settings-status-bar = Status bar
 settings-status-bar-about = The bar at the bottom with the model, its context and the limits of your plan.
 settings-status-bar-show = Show
 settings-status-bar-hide = Hide
+settings-notifications = Notifications
+settings-notifications-about = From the system, while you look at another window.
+settings-notifications-all = When done and for questions
+settings-notifications-questions = Only for questions
+settings-notifications-off = Off
 settings-fonts = Fonts
 settings-interface-font = Interface font
 settings-interface-font-about = Font family of the whole interface. ".SystemUIFont" is the system font.
@@ -1118,3 +1123,9 @@ task-session-outside = This file is not one of this session’s, so it is not sh
 task-session-unreadable = The session cannot be read: { $error }
 
 terminal-find-placeholder = Find in this terminal…
+
+## Notifications of the system
+
+notification-done = { $project } · done
+notification-failed = { $project } · stopped with an error
+notification-asks = { $project } · waits for your answer

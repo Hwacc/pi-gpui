@@ -289,7 +289,7 @@ A plugin message with an `id` is a request: the app always answers it with `{"id
 | `command.setState` | `command`, `active` | toggled state of the button (for example, recording) |
 | `status.set` | `id`, `text`, `tone?`, `busy?` | a status item in the title bar; `busy` shows a spinner; `tone`: `info`, `warning`, `error`, `success` |
 | `status.clear` | `id` | removes a status item |
-| `notify` | `message`, `tone?` | a notice in the window |
+| `notify` | `message`, `tone?`, `system?` | a notice in the window. `system: true` also shows a notification of the system while the user is in another window, unless they switched notifications off |
 | `view.frame` | `callId`, `data`, `mimeType` | a frame for a live view: base64 `image/jpeg` or `image/png`. Ignored unless `callId` is the call the plugin streams to |
 | `prompt.input` | `id`, `callId`, `title`, `description?`, `placeholder?`, `submitLabel?`, `secret?` | a text field in that tool call (see Prompts). The same `id` again updates the open prompt |
 | `prompt.form` | `id`, `callId`, `questions`, `title?`, `submitLabel?` | a form of questions in that tool call (see Forms) |

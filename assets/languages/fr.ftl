@@ -747,6 +747,11 @@ settings-status-bar = Barre d’état
 settings-status-bar-about = La barre du bas avec le modèle, son contexte et les limites de votre abonnement.
 settings-status-bar-show = Afficher
 settings-status-bar-hide = Masquer
+settings-notifications = Notifications
+settings-notifications-about = Du système, quand vous regardez une autre fenêtre.
+settings-notifications-all = À la fin et pour les questions
+settings-notifications-questions = Seulement pour les questions
+settings-notifications-off = Désactivées
 settings-fonts = Polices
 settings-interface-font = Police de l’interface
 settings-interface-font-about = Famille de police de toute l’interface. ".SystemUIFont" est la police du système.
@@ -1109,3 +1114,9 @@ task-session-outside = Ce fichier n’appartient pas à cette session, il n’es
 task-session-unreadable = Impossible de lire la session : { $error }
 
 terminal-find-placeholder = Rechercher dans ce terminal…
+
+## Notifications of the system
+
+notification-done = { $project } · terminé
+notification-failed = { $project } · arrêté par une erreur
+notification-asks = { $project } · attend votre réponse

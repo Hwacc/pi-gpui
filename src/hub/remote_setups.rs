@@ -57,6 +57,7 @@ impl HubView {
     /// The connection changed, or what a pi there does.
     fn link_changed(&mut self, host: &str, cx: &mut Context<Self>) {
         self.list_settled_sessions(host, cx);
+        self.notify_about_sessions_elsewhere(host, cx);
         let link = machine::get(host).link();
         let before = self.links.insert(host.to_string(), link.clone());
         if link == Link::Connected && before.as_ref() != Some(&link) {

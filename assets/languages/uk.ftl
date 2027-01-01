@@ -757,6 +757,11 @@ settings-status-bar = Нижній рядок
 settings-status-bar-about = Рядок унизу вікна: модель, її контекст і ліміти підписки.
 settings-status-bar-show = Показувати
 settings-status-bar-hide = Сховати
+settings-notifications = Сповіщення
+settings-notifications-about = Системні, поки ви дивитеся в інше вікно.
+settings-notifications-all = Коли готово та при запитаннях
+settings-notifications-questions = Лише при запитаннях
+settings-notifications-off = Вимкнені
 settings-fonts = Шрифти
 settings-interface-font = Шрифт інтерфейсу
 settings-interface-font-about = Шрифт усього інтерфейсу. ".SystemUIFont" означає системний шрифт.
@@ -1121,3 +1126,9 @@ task-session-outside = Цей файл не належить до поточно
 task-session-unreadable = Не вдалося прочитати сесію: { $error }
 
 terminal-find-placeholder = Знайти в цьому терміналі…
+
+## Notifications of the system
+
+notification-done = { $project } · готово
+notification-failed = { $project } · зупинено через помилку
+notification-asks = { $project } · чекає на вашу відповідь

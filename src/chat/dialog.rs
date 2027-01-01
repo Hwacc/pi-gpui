@@ -52,6 +52,16 @@ pub(super) struct PendingDialog {
     _timeout: Task<()>,
 }
 
+impl PendingDialog {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn row(&self) -> usize {
+        self.row
+    }
+}
+
 impl DialogKind {
     fn choices(&self) -> Vec<String> {
         match self {

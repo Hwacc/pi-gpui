@@ -25,6 +25,7 @@ mod jsonl;
 mod keys;
 mod machine;
 mod markdown;
+mod notifications;
 mod open_url;
 mod pi;
 mod pi_auth;
@@ -132,12 +133,16 @@ fn main() {
         url_sender.unbounded_send(vec![link.clone()]).ok();
     }
     let app = Application::new().with_assets(Assets);
+    let clicks = url_sender.clone();
     app.on_open_urls(move |urls| {
         url_sender.unbounded_send(urls).ok();
     });
     app.run(move |cx: &mut App| {
         settings::init(cx);
         drafts::init(cx);
+        notifications::init(move |message| {
+            clicks.unbounded_send(vec![message]).ok();
+        });
         // gpui's built-in prompt overlay clips long text instead of wrapping
         // it; macOS and Windows keep their native prompts.
         #[cfg(target_os = "linux")]
@@ -242,7 +247,10 @@ fn main() {
                 let opened = window.update(cx, |view, window, cx| {
                     // "activate" (single_instance.rs) only brings the window forward.
                     for url in urls.iter().filter(|url| url.as_str() != "activate") {
-                        view.open_url(url, cx);
+                        match notifications::Target::from_message(url) {
+                            Some(target) => view.open_notification(target, cx),
+                            None => view.open_url(url, cx),
+                        }
                     }
                     window.activate_window();
                 });

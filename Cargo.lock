@@ -3698,6 +3698,7 @@ dependencies = [
  "usvg",
  "windows 0.61.3",
  "winresource",
+ "zbus",
 ]
 
 [[package]]

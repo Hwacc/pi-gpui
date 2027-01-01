@@ -108,6 +108,11 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   // limits of the plan: "show" or "hide".
   "status_bar": "show",
 
+  // Notifications of the system while you look at another window: "all" when
+  // pi is done and when it waits for an answer, "questions" only when it
+  // waits, or "off".
+  "notifications": "all",
+
   // Widest the messages and the message field get, in pixels, or "full" to
   // use the whole width of the window.
   "content_max_width": 820,
@@ -143,6 +148,7 @@ pub struct Settings {
     pub scrollbar: ScrollbarShow,
     pub file_tabs: FileTabsPlacement,
     pub status_bar: StatusBar,
+    pub notifications: Notifications,
     pub send_key: SendKey,
     pub auto_update: AutoUpdate,
     /// Plugin settings: top-level `"<plugin id>.<key>"` values, checked
@@ -170,6 +176,7 @@ impl Default for Settings {
             scrollbar: ScrollbarShow::System,
             file_tabs: FileTabsPlacement::Tabs,
             status_bar: StatusBar::Show,
+            notifications: Notifications::All,
             send_key: SendKey::Pi,
             auto_update: AutoUpdate::Auto,
             plugin_values: serde_json::Map::new(),
@@ -246,6 +253,10 @@ impl Settings {
                 .as_str()
                 .and_then(StatusBar::from_setting)
                 .unwrap_or(defaults.status_bar),
+            notifications: value["notifications"]
+                .as_str()
+                .and_then(Notifications::from_setting)
+                .unwrap_or(defaults.notifications),
             send_key: value["send_key"]
                 .as_str()
                 .and_then(SendKey::from_setting)
@@ -720,6 +731,42 @@ impl StatusBar {
         match self {
             Self::Show => t!("settings-status-bar-show"),
             Self::Hide => t!("settings-status-bar-hide"),
+        }
+    }
+}
+
+/// What the system tells while the person is in another window
+/// (`"notifications"` in settings.json).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notifications {
+    All,
+    /// Only when pi waits for an answer.
+    Questions,
+    Off,
+}
+
+impl Notifications {
+    pub const OPTIONS: [Self; 3] = [Self::All, Self::Questions, Self::Off];
+
+    pub fn from_setting(text: &str) -> Option<Self> {
+        Self::OPTIONS
+            .into_iter()
+            .find(|option| option.setting().eq_ignore_ascii_case(text.trim()))
+    }
+
+    pub fn setting(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Questions => "questions",
+            Self::Off => "off",
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::All => t!("settings-notifications-all"),
+            Self::Questions => t!("settings-notifications-questions"),
+            Self::Off => t!("settings-notifications-off"),
         }
     }
 }

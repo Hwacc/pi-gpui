@@ -746,6 +746,11 @@ settings-status-bar = Statusleiste
 settings-status-bar-about = Die Leiste unten mit dem Modell, seinem Kontext und den Limits deines Abos.
 settings-status-bar-show = Anzeigen
 settings-status-bar-hide = Ausblenden
+settings-notifications = Benachrichtigungen
+settings-notifications-about = Vom System, während du ein anderes Fenster ansiehst.
+settings-notifications-all = Wenn fertig und bei Fragen
+settings-notifications-questions = Nur bei Fragen
+settings-notifications-off = Aus
 settings-fonts = Schriften
 settings-interface-font = Oberflächenschrift
 settings-interface-font-about = Schriftfamilie der ganzen Oberfläche. ".SystemUIFont" ist die Systemschrift.
@@ -1107,3 +1112,9 @@ task-session-outside = Diese Datei gehört nicht zu dieser Sitzung und wird desh
 task-session-unreadable = Die Sitzung ist nicht lesbar: { $error }
 
 terminal-find-placeholder = In diesem Terminal suchen…
+
+## Notifications of the system
+
+notification-done = { $project } · fertig
+notification-failed = { $project } · mit einem Fehler beendet
+notification-asks = { $project } · wartet auf deine Antwort

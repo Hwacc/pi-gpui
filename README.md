@@ -83,6 +83,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 - Copy a whole chat message: hover it and click the copy button at its top right, next to the time. Your messages are copied as text without attachments; pi's answers are copied as Markdown.
 - A tool call that points to other pi sessions (a subagent's, for example) gets a button that opens them, if their project is in the sidebar; see [session links](docs/PLUGINS.md#session-links).
 - Extension questions (`select`, `confirm`, `input`, `editor`) are asked inline in the transcript: pick with a click, digits or arrows, or type your own answer.
+- Notifications of the system when pi is done or waits for an answer while you look at another window, also for sessions on a server. A click opens the session. Settings → Notifications has them only for questions, or off.
 - pi on a server or another computer over ssh, as a project like any other. It goes on working when you close the laptop (beta). See the [video](https://pi-gpui.dev/ssh/) and [docs/REMOTE.md](docs/REMOTE.md).
 - Plugins in any language: buttons, keybindings and status, tools for pi, and live views inside tool calls. [It runs DOOM](examples/plugins/doom). See [docs/PLUGINS.md](docs/PLUGINS.md).
 - Per-session model and thinking level, without touching pi's defaults.
