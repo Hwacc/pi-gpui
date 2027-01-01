@@ -57,5 +57,5 @@ sips -z 128 128 "$work/plate.png" --out "$work/tab.png" >/dev/null
     printf '"/>\n</svg>\n'
 } > site/img/icon.svg
 sips -z 180 180 resources/icon/icon-square.png --out site/img/apple-touch-icon.png >/dev/null
-sips -z 120 120 resources/icon/mark.png --out site/img/mark-hot.png >/dev/null
+sips -z 180 180 resources/icon/mark.png --out site/img/mark-hot.png >/dev/null
 echo "resources/AppIcon.icns resources/windows/pi-gpui.ico resources/linux/pi-gpui.png site/img"
