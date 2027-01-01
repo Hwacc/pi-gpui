@@ -5968,24 +5968,43 @@ impl Render for ChatView {
                     .gap(px(10.))
                     .child(Spinner::new().size(IconSize::Large).color(Color::Muted))
                     .child(LoadingLabel::new(t!("chat-loading-session-history"))),
-                Connection::Ready(_) => v_flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        Icon::new(IconName::Sparkle)
-                            .size(IconSize::Large)
-                            .color(Color::Placeholder),
-                    )
-                    .child(Label::new(t!("chat-ready")).color(Color::Muted))
-                    .child(
-                        Label::new(t!("chat-empty-hint", key = composer_keys::send_label(cx)))
-                            .size(LabelSize::Small)
-                            .color(Color::Placeholder),
-                    ),
+                Connection::Ready(_) => {
+                    let tip = |key: &'static str, text: String| {
+                        h_flex()
+                            .gap(px(8.))
+                            .child(
+                                h_flex()
+                                    .w(ui_px(20., cx))
+                                    .justify_center()
+                                    .child(KeyHint::new(key)),
+                            )
+                            .child(Label::new(text).size(LabelSize::Small).color(Color::Muted))
+                    };
+                    v_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .children(crate::ui::app_mark(window, cx))
+                        .child(
+                            Label::new(t!("chat-empty-hint", key = composer_keys::send_label(cx)))
+                                .color(Color::Muted),
+                        )
+                        .child(
+                            v_flex()
+                                .pt(px(10.))
+                                .items_start()
+                                .gap(px(6.))
+                                .child(tip("@", t!("chat-empty-mention")))
+                                .child(tip("/", t!("chat-empty-slash")))
+                                .child(tip("&", t!("chat-empty-session")))
+                                .child(tip("!", t!("chat-empty-shell"))),
+                        )
+                }
                 Connection::Failed(_) | Connection::Exited(_) => v_flex(),
             };
             div()
                 .flex_1()
+                .min_h(px(0.))
+                .overflow_hidden()
                 .flex()
                 .items_center()
                 .justify_center()

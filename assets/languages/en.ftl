@@ -327,9 +327,12 @@ chat-compact-context = Compact context
 chat-attach-files = Attach files or folders
 chat-attach-prompt = Attach
 chat-loading-session-history = Loading session history…
-chat-ready = Ready
 # $key is the key that sends, like "Enter" or "⌘↩".
 chat-empty-hint = Describe a task below. { $key } sends it to pi.
+chat-empty-mention = Mention a file or folder
+chat-empty-slash = Commands and skills
+chat-empty-session = Refer to another session
+chat-empty-shell = Run a shell command
 chat-jump-to-latest = Jump to bottom
 chat-provider-error = Provider error
 chat-response-interrupted = Response interrupted.

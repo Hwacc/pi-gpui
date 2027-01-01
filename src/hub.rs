@@ -3259,12 +3259,13 @@ impl HubView {
         split: Split,
         notice: Option<AnyElement>,
         viewport_width: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if split == Split::Second && !self.is_split() {
             return None;
         }
-        let body = self.render_shown_tab(split, cx);
+        let body = self.render_shown_tab(split, window, cx);
         let content = v_flex()
             // Also keeps the element ids of the two splits apart.
             .id(match split {
@@ -3315,7 +3316,12 @@ impl HubView {
 
     /// Cached: sidebar ticks and hub updates reuse a tab's last frame unless
     /// the tab itself was notified.
-    fn render_shown_tab(&mut self, split: Split, cx: &mut Context<Self>) -> AnyElement {
+    fn render_shown_tab(
+        &mut self,
+        split: Split,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let cached = |view: AnyView| {
             div()
                 .flex_1()
@@ -3341,7 +3347,7 @@ impl HubView {
                 _ => None,
             },
         };
-        shown.unwrap_or_else(|| self.render_placeholder(cx).into_any_element())
+        shown.unwrap_or_else(|| self.render_placeholder(window, cx).into_any_element())
     }
 
     /// Takes a tab dragged over the content of a split: into this split, or
@@ -7313,22 +7319,14 @@ impl HubView {
         }
     }
 
-    fn render_placeholder(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_placeholder(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let no_workspaces = self.workspaces.is_empty();
         v_flex()
             .flex_1()
             .items_center()
             .justify_center()
             .gap(px(10.))
-            .child(
-                Icon::new(if no_workspaces {
-                    IconName::Folder
-                } else {
-                    IconName::Message
-                })
-                .size(IconSize::Large)
-                .color(Color::Placeholder),
-            )
+            .children(crate::ui::app_mark(window, cx))
             .child(
                 Label::new(if no_workspaces {
                     t!("hub-empty-no-projects")
@@ -7454,8 +7452,8 @@ impl Render for HubView {
         }
 
         let notice = notice.map(|notice| notice.into_any_element());
-        let first_split = self.render_split(Split::First, notice, viewport_width, cx);
-        let second_split = self.render_split(Split::Second, None, viewport_width, cx);
+        let first_split = self.render_split(Split::First, notice, viewport_width, window, cx);
+        let second_split = self.render_split(Split::Second, None, viewport_width, window, cx);
         let status_bar = self.render_status_bar(corners, cx);
         let mut dock_corners = corners;
         if status_bar.is_some() {
