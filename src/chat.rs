@@ -660,9 +660,11 @@ enum Row {
         /// The tool call id when a plugin draws a live view in this row.
         view: Option<SharedString>,
         /// Everything the tool printed, for the log viewer.
-        log: ToolLog,
+        log: Box<ToolLog>,
         /// Other pi sessions this call points to (see `session_links`).
         links: Vec<LinkSpec>,
+        /// Lines added and removed in the text of an `edit`, when it reports a diff.
+        changes: Option<(usize, usize)>,
     },
     Notice {
         tone: Tone,
@@ -1963,11 +1965,12 @@ impl ChatView {
                     images: Vec::new(),
                     expanded: Some(true),
                     view: None,
-                    log: ToolLog {
+                    log: Box::new(ToolLog {
                         started: Some(Instant::now()),
                         ..ToolLog::default()
-                    },
+                    }),
                     links: Vec::new(),
+                    changes: None,
                 });
                 self.running_bash = Some(RunningBash {
                     id,
@@ -2267,10 +2270,10 @@ impl ChatView {
                     images: Vec::new(),
                     expanded: None,
                     view: None,
-                    log: ToolLog {
+                    log: Box::new(ToolLog {
                         started: Some(Instant::now()),
                         ..ToolLog::default()
-                    },
+                    }),
                     links: session_links::collect(
                         self.plugins.read(cx).session_link_rules(),
                         record["toolName"].as_str().unwrap_or_default(),
@@ -2278,6 +2281,7 @@ impl ChatView {
                         &Value::Null,
                         &self.workspace,
                     ),
+                    changes: None,
                 });
                 if let Some(call_id) = record["toolCallId"].as_str() {
                     self.tool_rows
@@ -2324,6 +2328,7 @@ impl ChatView {
                         images,
                         log,
                         links,
+                        changes,
                         ..
                     }) = self.rows.get_mut(index)
                 {
@@ -2355,6 +2360,7 @@ impl ChatView {
                         log.file = Some(remote_path::beside(&self.workspace, file));
                     }
                     if finished {
+                        *changes = diff_stats(result);
                         log.duration_ms = record["durationMs"].as_u64().or_else(|| {
                             log.started
                                 .map(|started| started.elapsed().as_millis() as u64)
@@ -4729,7 +4735,9 @@ impl ChatView {
                 view,
                 log,
                 links,
+                changes,
             } => {
+                let changes = *changes;
                 let session_links = self.render_session_links(index, links, cx);
                 let plugin_view = view
                     .as_ref()
@@ -4840,6 +4848,22 @@ impl ChatView {
                                     None => header.child(label).into_any_element(),
                                 }
                             })
+                            .when_some(changes, |this, (added, removed)| {
+                                this.when(added > 0, |this| {
+                                    this.child(
+                                        Label::new(format!("+{added}"))
+                                            .size(LabelSize::XSmall)
+                                            .color(Color::Success),
+                                    )
+                                })
+                                .when(removed > 0, |this| {
+                                    this.child(
+                                        Label::new(format!("−{removed}"))
+                                            .size(LabelSize::XSmall)
+                                            .color(Color::Error),
+                                    )
+                                })
+                            })
                             .when_some(timing, |this, timing| {
                                 this.child(
                                     Label::new(timing)
@@ -4876,7 +4900,7 @@ impl ChatView {
                         this.child(
                             div()
                                 .px(px(8.))
-                                .py(px(6.))
+                                .py(px(8.))
                                 .border_t_1()
                                 .border_color(colors.border_variant)
                                 .child(
@@ -6240,7 +6264,8 @@ fn history_rows(
                         images: Vec::new(),
                         expanded: None,
                         view: None,
-                        log: ToolLog::default(),
+                        log: Box::new(ToolLog::default()),
+                        changes: None,
                     });
                     if let Some(id) = block["id"].as_str() {
                         tool_rows.insert(id.to_string(), rows.len() - 1);
@@ -6260,6 +6285,7 @@ fn history_rows(
                         images,
                         log,
                         links,
+                        changes,
                         ..
                     }) = rows.get_mut(index)
                 {
@@ -6294,6 +6320,7 @@ fn history_rows(
                     } else {
                         ToolStatus::Done
                     };
+                    *changes = diff_stats(message);
                 }
             }
             "bashExecution" => {
@@ -6312,14 +6339,15 @@ fn history_rows(
                     images: Vec::new(),
                     expanded: None,
                     view: None,
-                    log: ToolLog {
+                    log: Box::new(ToolLog {
                         text: Arc::from(text),
                         file: message["fullOutputPath"]
                             .as_str()
                             .map(|file| remote_path::beside(workspace, file)),
                         ..ToolLog::default()
-                    },
+                    }),
                     links: Vec::new(),
+                    changes: None,
                 })
             }
             "compactionSummary" => rows.push(Row::Summary {
@@ -6598,6 +6626,29 @@ fn content_text(result: &Value) -> String {
         .join("\n")
 }
 
+/// Lines added and removed in the diff of an `edit` result: pi's own, with line
+/// numbers, or a unified one.
+fn diff_stats(result: &Value) -> Option<(usize, usize)> {
+    let diff = result["details"]["diff"]
+        .as_str()
+        .or_else(|| result["details"]["patch"].as_str())?;
+    let (mut added, mut removed) = (0, 0);
+    let mut lines = diff.lines().peekable();
+    while let Some(line) = lines.next() {
+        // The names of a file. A removed `-- comment` looks like the first of
+        // the two, so they count as names only together.
+        if line.starts_with("--- ") && lines.next_if(|next| next.starts_with("+++ ")).is_some() {
+            continue;
+        }
+        match line.as_bytes().first() {
+            Some(b'+') => added += 1,
+            Some(b'-') => removed += 1,
+            _ => {}
+        }
+    }
+    (added > 0 || removed > 0).then_some((added, removed))
+}
+
 /// Text shown for a tool call result: includes `details.diff` (or `details.patch`)
 /// for `edit` results when not already present in `content`.
 fn tool_result_text(name: &str, result: &Value) -> String {
@@ -6868,6 +6919,32 @@ mod tests {
     /// At scale 1 the padding is 28 px and the buttons stand at (-26, 0),
     /// or (-26, -8) when there are two, as they always did. At 2 the button
     /// is 36 px: with the fixed padding it covered 10 px of the message.
+    #[test]
+    fn diff_stats_count_added_and_removed_lines() {
+        let result = json!({
+            "details": {
+                "diff": "--- a/notes.txt\n+++ b/notes.txt\n@@ -1,2 +1,3 @@\n-old\n+new\n+extra\n context\n"
+            }
+        });
+        assert_eq!(diff_stats(&result), Some((2, 1)));
+        assert_eq!(
+            diff_stats(&json!({ "details": { "patch": "+a\n-b\n" } })),
+            Some((1, 1))
+        );
+        assert_eq!(diff_stats(&json!({ "details": {} })), None);
+        // pi's own diff, and a removed SQL comment.
+        assert_eq!(
+            diff_stats(&json!({ "details": { "diff": " 1 a\n-2 b\n+2 c\n+3 d\n   ..." } })),
+            Some((2, 1))
+        );
+        assert_eq!(
+            diff_stats(&json!({ "details": {
+                "patch": "--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1 @@\n--- old\n select 1;\n"
+            } })),
+            Some((0, 1))
+        );
+    }
+
     #[test]
     fn a_tool_without_a_result_does_not_run_for_ever() {
         let call =
