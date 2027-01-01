@@ -2728,21 +2728,29 @@ impl HubView {
     }
 
     /// Closes a terminal, asking first while a command runs in it.
-    fn close_terminal(&mut self, id: gpui::EntityId, window: &mut Window, cx: &mut Context<Self>) {
-        let command = self
-            .terminal(id)
-            .and_then(|terminal| terminal.read(cx).running_command());
-        let Some(command) = command else {
-            self.remove_terminal(id, cx);
-            return;
-        };
-        let answer = window.prompt(
+    /// Asks before a terminal with a running command closes: `0` closes it.
+    /// `None` when there is nothing to ask.
+    fn ask_close_terminal(
+        &self,
+        id: gpui::EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<oneshot::Receiver<usize>> {
+        let command = self.terminal(id)?.read(cx).running_command()?;
+        Some(window.prompt(
             gpui::PromptLevel::Warning,
             &t!("terminal-close-question", command = command),
             Some(&t!("terminal-close-about")),
             &[t!("hub-close").as_str(), t!("hub-cancel").as_str()],
             cx,
-        );
+        ))
+    }
+
+    fn close_terminal(&mut self, id: gpui::EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(answer) = self.ask_close_terminal(id, window, cx) else {
+            self.remove_terminal(id, cx);
+            return;
+        };
         cx.spawn(async move |this, cx| {
             if answer.await.ok() == Some(0) {
                 this.update(cx, |this, cx| this.remove_terminal(id, cx))
@@ -2766,21 +2774,24 @@ impl HubView {
         self.show_tab(&Tab::File(path), cx);
     }
 
-    fn close_file_tab(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.file_tabs.iter().find(|tab| tab.path == path) else {
-            return;
-        };
+    /// Asks what becomes of unsaved edits before a file tab closes: `0` saves
+    /// them, `1` throws them away. `None` when there are none.
+    fn ask_close_file(
+        &self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(Entity<FileView>, oneshot::Receiver<usize>)> {
+        let tab = self.file_tabs.iter().find(|tab| tab.path == path)?;
         if !tab.view.read(cx).is_dirty() {
-            self.remove_file_tab(path, cx);
-            return;
+            return None;
         }
-        let path = path.to_path_buf();
-        let view = tab.view.clone();
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
             .map(str::to_string)
-            .unwrap_or_else(|| sessions::display_path(&path));
+            .unwrap_or_else(|| sessions::display_path(path));
+        let view = tab.view.clone();
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
             &t!("file-close-dirty-question", name = name),
@@ -2792,6 +2803,15 @@ impl HubView {
             ],
             cx,
         );
+        Some((view, answer))
+    }
+
+    fn close_file_tab(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((view, answer)) = self.ask_close_file(path, window, cx) else {
+            self.remove_file_tab(path, cx);
+            return;
+        };
+        let path = path.to_path_buf();
         cx.spawn(async move |this, cx| {
             match answer.await {
                 Ok(0) => {
@@ -3174,11 +3194,11 @@ impl HubView {
             .enumerate()
             .filter_map(|(index, tab)| self.render_tab(tab, split, index + 1, cx))
             .collect();
-        let sessions = self.open_chats().len();
         if tabs.is_empty() {
             return None;
         }
-        let close_all = (split == Split::First && sessions > 1).then(|| {
+        // One button for both splits.
+        let close_all = (split == Split::First && self.all_tabs().len() > 1).then(|| {
             div()
                 .flex_none()
                 .h_full()
@@ -3192,7 +3212,7 @@ impl HubView {
                     IconButton::new("close-all-tabs", IconName::CloseAll)
                         .size(ButtonSize::Compact)
                         .icon_size(IconSize::Small)
-                        .tooltip(Tooltip::text(t!("hub-close-all-sessions")))
+                        .tooltip(Tooltip::text(t!("hub-close-all-tabs")))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.confirm_close_all(window, cx);
                         })),
@@ -4773,39 +4793,96 @@ impl HubView {
         }
     }
 
-    /// Closes every open session, asking first while pi is working in any.
-    fn confirm_close_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chats = self.open_chats();
-        let running = chats
+    /// Asks before open sessions close while pi is working in any: `0` closes
+    /// them. `None` when there is nothing to ask.
+    fn ask_close_chats(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<oneshot::Receiver<usize>> {
+        let running = self
+            .open_chats()
             .iter()
             .filter(|chat| chat.read(cx).is_running() && !chat.read(cx).outlives_its_tab())
             .count();
-        if running == 0 {
-            for chat in &chats {
-                self.close_chat(chat, true, cx);
-            }
-            return;
-        }
-        let question = t!("hub-close-all-question", count = running);
-        let answer = window.prompt(
-            gpui::PromptLevel::Warning,
-            &question,
-            Some(&t!("hub-close-all-about")),
-            &[t!("hub-close-all").as_str(), t!("hub-cancel").as_str()],
-            cx,
-        );
-        cx.spawn(async move |this, cx| {
-            if answer.await.ok() != Some(0) {
-                return;
-            }
-            this.update(cx, |this, cx| {
-                for chat in &chats {
-                    this.close_chat(chat, true, cx);
-                }
-            })
-            .ok();
+        (running > 0).then(|| {
+            window.prompt(
+                gpui::PromptLevel::Warning,
+                &t!("hub-close-all-question", count = running),
+                Some(&t!("hub-close-all-about")),
+                &[t!("hub-close-all").as_str(), t!("hub-cancel").as_str()],
+                cx,
+            )
         })
-        .detach();
+    }
+
+    /// Closes every tab of both splits. Everything that would be lost is asked
+    /// about first, one question after the other; Cancel in any keeps all tabs.
+    fn confirm_close_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs = self.all_tabs();
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = this.update_in(cx, |this, window, cx| this.ask_close_chats(window, cx))?;
+            if let Some(answer) = answer
+                && answer.await.ok() != Some(0)
+            {
+                return Ok(());
+            }
+            let mut discarded = Vec::new();
+            for tab in &tabs {
+                match tab {
+                    Tab::Terminal(id) => {
+                        let answer = this.update_in(cx, |this, window, cx| {
+                            this.ask_close_terminal(*id, window, cx)
+                        })?;
+                        if let Some(answer) = answer
+                            && answer.await.ok() != Some(0)
+                        {
+                            return Ok(());
+                        }
+                    }
+                    Tab::File(path) => {
+                        let asked = this.update_in(cx, |this, window, cx| {
+                            this.ask_close_file(path, window, cx)
+                        })?;
+                        let Some((view, answer)) = asked else {
+                            continue;
+                        };
+                        match answer.await {
+                            Ok(0) => {
+                                if !view.update(cx, |view, cx| view.save(cx))?.await {
+                                    return Ok(());
+                                }
+                            }
+                            Ok(1) => discarded.push(view),
+                            _ => return Ok(()),
+                        }
+                    }
+                    Tab::Chat(_) | Tab::Search | Tab::Settings => {}
+                }
+            }
+            for view in discarded {
+                view.update(cx, |view, cx| view.discard_edits(cx))?;
+            }
+            this.update(cx, |this, cx| this.close_tabs(&tabs, cx))
+        })
+        .detach_and_log_err(cx);
+    }
+
+    /// Closes tabs without asking.
+    fn close_tabs(&mut self, tabs: &[Tab], cx: &mut Context<Self>) {
+        for tab in tabs {
+            match tab {
+                Tab::Chat(id) => {
+                    if let Some((_, view)) = self.chat_of_tab(*id) {
+                        self.close_chat(&view, true, cx);
+                    }
+                }
+                Tab::File(path) => self.remove_file_tab(path, cx),
+                Tab::Terminal(id) => self.remove_terminal(*id, cx),
+                Tab::Search => self.close_session_search(cx),
+                Tab::Settings => self.close_settings(cx),
+            }
+        }
     }
 
     /// Closes an open session, asking first while pi is working in it.
