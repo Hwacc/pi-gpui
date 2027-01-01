@@ -422,7 +422,7 @@ impl FilesPanel {
                 let icon = match (entry.is_dir, expanded) {
                     (true, true) => IconName::FolderOpen,
                     (true, false) => IconName::Folder,
-                    (false, _) => IconName::File,
+                    (false, _) => file_icon(&entry.path),
                 };
                 let disclosure = if entry.is_dir {
                     Icon::new(if expanded {

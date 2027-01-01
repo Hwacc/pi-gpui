@@ -3541,7 +3541,7 @@ impl HubView {
                 let marker = match (conflict, dirty) {
                     (true, _) => Indicator::dot(Color::Warning).into_any_element(),
                     (_, true) => Indicator::dot(Color::Accent).into_any_element(),
-                    _ => icon(IconName::File),
+                    _ => icon(file_icon(path)),
                 };
                 let project = view
                     .and_then(|file| self.project_name(file.project.as_deref()?))

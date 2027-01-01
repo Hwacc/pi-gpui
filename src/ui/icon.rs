@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::path::Path;
 use std::time::Duration;
 
 use gpui::{
@@ -87,6 +88,22 @@ icons! {
     Tool => "tool",
     Trash => "trash",
     Warning => "warning",
+}
+
+/// The icon of a file in the files panel and its tab. Always gray there: colors
+/// beside a file name say what git knows about it.
+pub fn file_icon(path: &Path) -> IconName {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" => IconName::Image,
+        "sh" | "bash" | "zsh" | "fish" | "ps1" => IconName::Terminal,
+        "diff" | "patch" => IconName::Diff,
+        _ => IconName::File,
+    }
 }
 
 impl IconName {
@@ -208,5 +225,23 @@ impl RenderOnce for Spinner {
             .size(self.size.pixels(Settings::get(cx)))
             .text_color(self.color.icon(cx))
             .with_transformation(Transformation::rotate(percentage(phase(SPINNER_PERIOD))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_icons_follow_extensions() {
+        for (path, icon) in [
+            ("photo.PNG", IconName::Image),
+            ("run.sh", IconName::Terminal),
+            ("fix.patch", IconName::Diff),
+            ("a.rs", IconName::File),
+            ("Makefile", IconName::File),
+        ] {
+            assert_eq!(file_icon(Path::new(path)), icon, "{path}");
+        }
     }
 }
