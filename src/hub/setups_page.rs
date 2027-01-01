@@ -63,10 +63,6 @@ impl HubView {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        // It offers the setups of this computer.
-        if crate::remote_path::is_remote(&project) {
-            return;
-        }
         self.project_menu = Some(ProjectMenu { project, position });
         cx.notify();
     }
@@ -133,12 +129,30 @@ impl HubView {
             )
             .check(selected)
         });
-        PopupMenu::new("project-menu", menu.position)
+        let popup = PopupMenu::new("project-menu", menu.position)
             .width(px(220.))
             .on_dismiss(cx.listener(|this, _, _, cx| {
                 this.project_menu = None;
                 cx.notify();
-            }))
+            }));
+        let project = menu.project.clone();
+        let config = PopupMenuRow::new(
+            "project-config",
+            t!("config-menu"),
+            cx.listener(move |this, _, window, cx| {
+                this.project_menu = None;
+                let setup = this.setup_key(&project, cx);
+                this.open_config(setup, Some(project.clone()), window, cx);
+            }),
+        )
+        .icon(IconName::Tool);
+        // The setups are of this computer.
+        if crate::remote_path::is_remote(&menu.project) {
+            return popup.row(config).into_any_element();
+        }
+        popup
+            .row(config)
+            .separator()
             .section(t!("setups-menu-title"))
             .rows(setups)
             .separator()
@@ -326,7 +340,13 @@ impl HubView {
                 .border_b_1()
                 .border_color(colors.border_variant)
                 .child(Label::new(t!("setups-default")))
-                .child(Label::new(text).size(LabelSize::Small).color(color))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(Label::new(text).size(LabelSize::Small).color(color)),
+                )
+                .child(self.config_button(None, cx))
                 .into_any_element(),
         );
 
@@ -422,7 +442,9 @@ impl HubView {
                                 Label::new(extras)
                                     .size(LabelSize::Small)
                                     .color(Color::Placeholder)
-                            })),
+                            }))
+                            .child(div().flex_1())
+                            .child(self.config_button(key.clone(), cx)),
                     )
                     .into_any_element(),
             );

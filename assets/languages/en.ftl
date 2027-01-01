@@ -1129,3 +1129,39 @@ terminal-find-placeholder = Find in this terminal…
 notification-done = { $project } · done
 notification-failed = { $project } · stopped with an error
 notification-asks = { $project } · waits for your answer
+
+## The page of a pi setup, or of pi in one project
+
+config-open = Configure
+config-menu = Extensions and skills…
+config-setup-title = Setup { $setup }
+config-project-title = pi in { $project }
+config-setup-about = { $folder } · for all projects on this setup
+config-project-about = Setup { $setup } · what differs here is kept in .pi/settings.json of the project
+config-search = Find an extension or skill
+config-loading = Asking pi…
+config-nothing-found = Nothing found
+config-builtin = Built in
+config-extensions = Extensions
+config-skills = Skills
+config-prompts = Prompt templates
+config-count = { $on } of { $total }
+config-package = Package { $name }
+config-only-here = { $folder } · only in this project
+config-about-mcp = Tools of MCP servers
+config-about-codemode = pi calls tools from code
+config-about-tool-search = Finds tools when they are needed
+config-about-llama = Local models
+config-as-setup-on = As in the setup: on
+config-as-setup-off = As in the setup: off
+config-on = On
+config-off = Off
+config-stale = Open sessions still run with the old settings.
+config-untrusted = pi does not trust this project, so its settings and its own extensions and skills are left out.
+config-trust = Trust this project
+config-failed = pi did not answer: { $error }
+config-not-saved = Not saved: { $error }
+config-reload = { $count ->
+    [one] Reload { $count } session
+   *[other] Reload { $count } sessions
+}

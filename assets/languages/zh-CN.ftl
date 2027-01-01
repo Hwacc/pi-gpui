@@ -1046,3 +1046,36 @@ terminal-find-placeholder = 在此终端中查找…
 notification-done = { $project } · 已完成
 notification-failed = { $project } · 因错误停止
 notification-asks = { $project } · 等待你的回答
+
+## The page of a pi setup, or of pi in one project
+
+config-open = 配置
+config-menu = 扩展和技能…
+config-setup-title = 配置 { $setup }
+config-project-title = { $project } 中的 pi
+config-setup-about = { $folder } · 用于此配置的所有项目
+config-project-about = 配置 { $setup } · 此项目的不同之处保存在项目的 .pi/settings.json 中
+config-search = 查找扩展或技能
+config-loading = 正在询问 pi…
+config-nothing-found = 未找到
+config-builtin = 内置
+config-extensions = 扩展
+config-skills = 技能
+config-prompts = 提示词模板
+config-count = { $on } / { $total }
+config-package = 软件包 { $name }
+config-only-here = { $folder } · 仅此项目
+config-about-mcp = MCP 服务器的工具
+config-about-codemode = pi 从代码中调用工具
+config-about-tool-search = 在需要时查找工具
+config-about-llama = 本地模型
+config-as-setup-on = 与配置相同：开
+config-as-setup-off = 与配置相同：关
+config-on = 开
+config-off = 关
+config-stale = 打开的会话仍在使用旧设置。
+config-untrusted = pi 不信任此项目，因此不会读取它的设置、扩展和技能。
+config-trust = 信任此项目
+config-failed = pi 没有响应：{ $error }
+config-not-saved = 未保存：{ $error }
+config-reload = 重新加载 { $count } 个会话

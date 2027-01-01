@@ -1092,3 +1092,36 @@ terminal-find-placeholder = このターミナル内を検索…
 notification-done = { $project } · 完了
 notification-failed = { $project } · エラーで停止しました
 notification-asks = { $project } · 回答を待っています
+
+## The page of a pi setup, or of pi in one project
+
+config-open = 設定
+config-menu = 拡張機能とスキル…
+config-setup-title = セットアップ { $setup }
+config-project-title = { $project } の pi
+config-setup-about = { $folder } · このセットアップのすべてのプロジェクトに適用
+config-project-about = セットアップ { $setup } · このプロジェクトだけの違いは .pi/settings.json に保存されます
+config-search = 拡張機能やスキルを検索
+config-loading = pi に問い合わせ中…
+config-nothing-found = 見つかりませんでした
+config-builtin = 組み込み
+config-extensions = 拡張機能
+config-skills = スキル
+config-prompts = プロンプトテンプレート
+config-count = { $on } / { $total }
+config-package = パッケージ { $name }
+config-only-here = { $folder } · このプロジェクトのみ
+config-about-mcp = MCP サーバーのツール
+config-about-codemode = pi がコードからツールを呼び出します
+config-about-tool-search = 必要なときにツールを探します
+config-about-llama = ローカルモデル
+config-as-setup-on = セットアップと同じ: オン
+config-as-setup-off = セットアップと同じ: オフ
+config-on = オン
+config-off = オフ
+config-stale = 開いているセッションはまだ以前の設定で動いています。
+config-untrusted = pi はこのプロジェクトを信頼していないため、設定、拡張機能、スキルを読み込みません。
+config-trust = このプロジェクトを信頼
+config-failed = pi から応答がありません: { $error }
+config-not-saved = 保存されていません: { $error }
+config-reload = { $count } 件のセッションを再読み込み

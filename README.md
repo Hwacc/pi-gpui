@@ -179,6 +179,8 @@ Every open session still runs its own pi. Setups are listed under **Settings →
 
 The agent folder is passed to pi as `PI_CODING_AGENT_DIR`, so `pi --agent-dir ~/.pi/work` in a terminal sees the same accounts and sessions. A project keeps its old sessions in the list when it moves to another setup; new sessions are saved in the agent folder of its current setup.
 
+Which extensions, skills and prompt templates pi loads is set per setup and per project, as with pi's own `pi config`. "Configure" next to a setup in **Settings → pi setups** has switches for everything the setup has, including what comes with pi, such as MCP and code mode, and opens its `settings.json` and `models.json`. For one project, right-click it in the sidebar and pick "Extensions and skills…": there each of them is as in the setup, on, or off. pi writes the changes to the same files as in the terminal. Open sessions use them after a reload, which the page offers. It works the same for a pi on another machine.
+
 Reloading is per project: `⌘⇧R` and the button on the project row restart the open sessions of that project with a freshly checked pi of its setup. `⌥⌘R` (File → Reload All Sessions) does it for every project, here and on other machines. For a single session, use Reload in its menu in the sidebar.
 
 Two Claude subscriptions, for example: make a setup for each with its own agent folder, then log each one in, either in a terminal

@@ -1132,3 +1132,40 @@ terminal-find-placeholder = Пошук у гэтым тэрмінале…
 notification-done = { $project } · гатова
 notification-failed = { $project } · спынена праз памылку
 notification-asks = { $project } · чакае вашага адказу
+
+## The page of a pi setup, or of pi in one project
+
+config-open = Наладзіць
+config-menu = Пашырэнні і навыкі…
+config-setup-title = Сетап { $setup }
+config-project-title = pi ў праекце { $project }
+config-setup-about = { $folder } · для ўсіх праектаў гэтага сетапа
+config-project-about = Сетап { $setup } · свае адрозненні захоўваюцца ў .pi/settings.json праекта
+config-search = Знайсці пашырэнне або навык
+config-loading = Пытаемся ў pi…
+config-nothing-found = Нічога не знойдзена
+config-builtin = Убудаваныя
+config-extensions = Пашырэнні
+config-skills = Навыкі
+config-prompts = Шаблоны запытаў
+config-count = { $on } з { $total }
+config-package = Пакет { $name }
+config-only-here = { $folder } · толькі ў гэтым праекце
+config-about-mcp = Інструменты з MCP-сервераў
+config-about-codemode = pi выклікае інструменты з кода
+config-about-tool-search = Знаходзіць інструменты, калі яны патрэбныя
+config-about-llama = Лакальныя мадэлі
+config-as-setup-on = Як у сетапе: укл
+config-as-setup-off = Як у сетапе: выкл
+config-on = Укл
+config-off = Выкл
+config-stale = Адкрытыя сесіі яшчэ працуюць са старымі наладамі.
+config-untrusted = pi не давярае гэтаму праекту, таму не чытае яго налады, пашырэнні і навыкі.
+config-trust = Давяраць праекту
+config-failed = pi не адказаў: { $error }
+config-not-saved = Не захавана: { $error }
+config-reload = { $count ->
+    [one] Перазагрузіць { $count } сесію
+    [few] Перазагрузіць { $count } сесіі
+   *[many] Перазагрузіць { $count } сесій
+}

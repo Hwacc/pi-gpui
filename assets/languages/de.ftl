@@ -1118,3 +1118,39 @@ terminal-find-placeholder = In diesem Terminal suchen…
 notification-done = { $project } · fertig
 notification-failed = { $project } · mit einem Fehler beendet
 notification-asks = { $project } · wartet auf deine Antwort
+
+## The page of a pi setup, or of pi in one project
+
+config-open = Konfigurieren
+config-menu = Erweiterungen und Skills…
+config-setup-title = Setup { $setup }
+config-project-title = pi in { $project }
+config-setup-about = { $folder } · für alle Projekte dieses Setups
+config-project-about = Setup { $setup } · Abweichungen stehen in .pi/settings.json des Projekts
+config-search = Erweiterung oder Skill suchen
+config-loading = pi wird gefragt…
+config-nothing-found = Nichts gefunden
+config-builtin = Integriert
+config-extensions = Erweiterungen
+config-skills = Skills
+config-prompts = Prompt-Vorlagen
+config-count = { $on } von { $total }
+config-package = Paket { $name }
+config-only-here = { $folder } · nur in diesem Projekt
+config-about-mcp = Tools von MCP-Servern
+config-about-codemode = pi ruft Tools aus Code auf
+config-about-tool-search = Findet Tools, wenn sie gebraucht werden
+config-about-llama = Lokale Modelle
+config-as-setup-on = Wie im Setup: an
+config-as-setup-off = Wie im Setup: aus
+config-on = An
+config-off = Aus
+config-stale = Offene Sitzungen laufen noch mit den alten Einstellungen.
+config-untrusted = pi vertraut diesem Projekt nicht und lässt dessen Einstellungen, Erweiterungen und Skills weg.
+config-trust = Projekt vertrauen
+config-failed = pi hat nicht geantwortet: { $error }
+config-not-saved = Nicht gespeichert: { $error }
+config-reload = { $count ->
+    [one] { $count } Sitzung neu laden
+   *[other] { $count } Sitzungen neu laden
+}

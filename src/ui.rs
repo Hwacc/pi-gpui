@@ -16,6 +16,7 @@ mod popup_menu;
 pub mod prompt;
 mod scale;
 mod scrollbar;
+mod switch;
 mod theme;
 pub mod user_theme;
 
@@ -28,6 +29,7 @@ pub use mark::app_mark;
 pub use popup_menu::{PopupMenu, PopupMenuRow};
 pub use scale::ui_px;
 pub use scrollbar::{ScrollSource, Scrollbar};
+pub use switch::switch;
 pub use theme::{ActiveTheme, Color, SyntaxColors, Theme, ThemeColors};
 
 use gpui::{Div, div, prelude::*};
@@ -47,7 +49,7 @@ pub mod prelude {
         ActiveTheme as _, Button, ButtonSize, ButtonStyle, Color, Icon, IconButton, IconName,
         IconSize, Indicator, KeyHint, Label, LabelSize, ListItem, LoadingLabel, PopupMenu,
         PopupMenuRow, Scrollbar, Spinner, TintColor, Tooltip, file_icon, h_flex, indent_step,
-        ui_px, v_flex,
+        switch, ui_px, v_flex,
     };
     pub use gpui::prelude::*;
 }

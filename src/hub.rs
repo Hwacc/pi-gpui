@@ -76,6 +76,7 @@ actions!(
     ]
 );
 
+mod config_page;
 mod folder_picker;
 mod login;
 mod machine_panel;
@@ -408,6 +409,8 @@ struct SettingsPage {
     /// The machine of the setup to add.
     new_host: Entity<TextInput>,
     scroll: ScrollHandle,
+    /// The page of a setup or a project in place of the settings.
+    config: Option<config_page::ConfigPage>,
 }
 
 struct OpenChat {
@@ -1381,11 +1384,17 @@ impl HubView {
             .and_then(|project| self.setup_key(&project, cx))
     }
 
-    fn set_installation(&mut self, key: &SetupKey, state: InstallationState, cx: &mut App) {
+    fn set_installation(
+        &mut self,
+        key: &SetupKey,
+        state: InstallationState,
+        cx: &mut Context<Self>,
+    ) {
         self.setups
             .entry(key.clone())
             .or_insert_with(SetupState::new)
             .installation = state;
+        self.config_pi_checked(key, cx);
         // The app only updates itself to a release that supports every pi
         // in use, so the updater hears about the oldest one.
         let in_use = self.setups_in_use(cx);
@@ -3073,6 +3082,7 @@ impl HubView {
             .values()
             .any(|setup| matches!(setup.installation, InstallationState::Checking))
             || self.pi_updating.is_some()
+            || self.config_is_loading()
             || self.machines_are_busy()
             || self
                 .setups
@@ -5457,6 +5467,7 @@ impl HubView {
                 remote_fields: Default::default(),
                 new_host: cx.new(|cx| TextInput::single_line("me@example.com".to_string(), cx)),
                 scroll: ScrollHandle::new(),
+                config: None,
             });
             self.ensure_plugin_fields(cx);
             self.ensure_setup_fields(cx);
@@ -5572,6 +5583,9 @@ impl HubView {
     /// Zed-style settings: each row explains a setting and changes it in
     /// place; the JSON file stays the source of truth and is one click away.
     fn render_settings_page(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(config) = &page.config {
+            return self.render_config_page(config, cx);
+        }
         let colors = cx.theme().colors.clone();
         let current = Settings::get(cx).clone();
         let file = cx.global::<settings::SettingsFile>();
@@ -6296,38 +6310,15 @@ impl HubView {
         match &setting.kind {
             SettingKind::Boolean => {
                 let on = value.as_bool().unwrap_or(false);
-                // The switch sits beside scaled labels and scales as one
-                // piece, width included. Its knob fills the track inside the
-                // 1 px border and 2 px padding, which stay as they are.
-                let knob = ui_px(20., cx) - px(2. * (1. + 2.));
-                div()
-                    .id(ElementId::Name(format!("plugin-setting:{key}").into()))
-                    .w(ui_px(34., cx))
-                    .h(ui_px(20., cx))
-                    .p(px(2.))
-                    .flex()
-                    .items_center()
-                    .when(on, |this| this.justify_end())
-                    .rounded_full()
-                    .border_1()
-                    .cursor_pointer()
-                    .map(|this| {
-                        if on {
-                            this.bg(colors.text_accent).border_color(colors.text_accent)
-                        } else {
-                            this.bg(colors.element_background)
-                                .border_color(colors.border)
-                        }
-                    })
-                    .child(div().size(knob).rounded_full().bg(if on {
-                        colors.editor_background
-                    } else {
-                        colors.icon_muted
-                    }))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        settings::set(cx, &key, json!(!on));
-                    }))
-                    .into_any_element()
+                switch(
+                    ElementId::Name(format!("plugin-setting:{key}").into()),
+                    on,
+                    cx,
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    settings::set(cx, &key, json!(!on));
+                }))
+                .into_any_element()
             }
             SettingKind::Select(options) => h_flex()
                 .p(px(2.))

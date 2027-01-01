@@ -741,21 +741,46 @@ const BRIDGE_SOURCE: &str = include_str!("../extensions/pi-gpui-bridge.ts");
 pub fn bridge_extension() -> Option<&'static Path> {
     static PATH: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
-        let dir = crate::sessions::app_data_directory()?.join("extensions");
-        let path = dir.join("pi-gpui-bridge.ts");
         // Left over from when the app was called Pi GPU UI.
-        let _ = std::fs::remove_file(dir.join("pi-gpu-ui-bridge.ts"));
-        if std::fs::read_to_string(&path).ok().as_deref() != Some(BRIDGE_SOURCE) {
-            let written =
-                std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, BRIDGE_SOURCE));
-            if let Err(error) = written {
-                eprintln!("pi-gpui: could not write the bridge extension: {error}");
-                return None;
-            }
+        if let Some(data) = crate::sessions::app_data_directory() {
+            let _ = std::fs::remove_file(data.join("extensions/pi-gpu-ui-bridge.ts"));
         }
-        Some(path)
+        write_extension("pi-gpui-bridge.ts", BRIDGE_SOURCE)
+            .inspect_err(|error| {
+                eprintln!("pi-gpui: could not write the bridge extension: {error}")
+            })
+            .ok()
     })
     .as_deref()
+}
+
+/// An extension of the app as a file pi can load.
+fn write_extension(name: &str, source: &str) -> std::io::Result<PathBuf> {
+    let dir = crate::sessions::app_data_directory()
+        .ok_or_else(|| std::io::Error::other("no home folder"))?
+        .join("extensions");
+    let path = dir.join(name);
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(source) {
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(&path, source)?;
+    }
+    Ok(path)
+}
+
+/// The same where this pi runs, which may be another machine. Blocking.
+pub fn place_extension(
+    installation: &Installation,
+    name: &str,
+    source: &str,
+) -> Result<String, String> {
+    match &installation.launch.host {
+        Some(host) => machine::get(host)
+            .keep(name, source)
+            .map_err(|failure| failure.message),
+        None => write_extension(name, source)
+            .map(|path| path.display().to_string())
+            .map_err(|error| error.to_string()),
+    }
 }
 
 /// Names a session that is not open: starts pi on it just long enough to send

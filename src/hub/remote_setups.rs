@@ -850,7 +850,17 @@ impl HubView {
                             .child(field("agent_dir", t!("setups-field-agent-dir"), cx))
                             .child(field("executable", t!("setups-field-pi"), cx)),
                     )
-                    .child(Label::new(text).size(LabelSize::Small).color(color))
+                    .child(
+                        h_flex()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .child(Label::new(text).size(LabelSize::Small).color(color)),
+                            )
+                            .child(self.config_button(Some(setup.name.clone()), cx)),
+                    )
                     .into_any_element(),
             );
         }

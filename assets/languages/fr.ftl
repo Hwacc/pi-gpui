@@ -1120,3 +1120,39 @@ terminal-find-placeholder = Rechercher dans ce terminal…
 notification-done = { $project } · terminé
 notification-failed = { $project } · arrêté par une erreur
 notification-asks = { $project } · attend votre réponse
+
+## The page of a pi setup, or of pi in one project
+
+config-open = Configurer
+config-menu = Extensions et compétences…
+config-setup-title = Configuration { $setup }
+config-project-title = pi dans { $project }
+config-setup-about = { $folder } · pour tous les projets de cette configuration
+config-project-about = Configuration { $setup } · les différences sont dans .pi/settings.json du projet
+config-search = Chercher une extension ou une compétence
+config-loading = Interrogation de pi…
+config-nothing-found = Rien trouvé
+config-builtin = Intégrées
+config-extensions = Extensions
+config-skills = Compétences
+config-prompts = Modèles de prompts
+config-count = { $on } sur { $total }
+config-package = Paquet { $name }
+config-only-here = { $folder } · seulement dans ce projet
+config-about-mcp = Outils des serveurs MCP
+config-about-codemode = pi appelle des outils depuis du code
+config-about-tool-search = Trouve les outils quand il en faut
+config-about-llama = Modèles locaux
+config-as-setup-on = Comme la configuration : oui
+config-as-setup-off = Comme la configuration : non
+config-on = Oui
+config-off = Non
+config-stale = Les sessions ouvertes utilisent encore les anciens réglages.
+config-untrusted = pi ne fait pas confiance à ce projet et ignore donc ses réglages, extensions et compétences.
+config-trust = Faire confiance au projet
+config-failed = pi n’a pas répondu : { $error }
+config-not-saved = Non enregistré : { $error }
+config-reload = { $count ->
+    [one] Recharger { $count } session
+   *[other] Recharger { $count } sessions
+}
